@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { apiUrl } from "../api";
+import useWindowDrag from "../hooks/useWindowDrag";
 
-const API_URL = "http://localhost:5000/api/items";
+const API_URL = apiUrl("/api/items");
 const emptyItem = {
   code: "",
   name: "",
@@ -13,7 +15,7 @@ const emptyItem = {
 };
 const fields = [
   { name: "code", label: "Code", required: true, maxLength: 50 },
-  { name: "name", label: "Name", required: true, maxLength: 200 },
+  { name: "name", label: "Name", required: true, maxLength: 255 },
   { name: "packing", label: "Packing", maxLength: 100 },
   { name: "units", label: "Units", maxLength: 50 },
   { name: "company", label: "Company", maxLength: 150 },
@@ -52,6 +54,7 @@ export default function Items({
   onMaximize,
   onClose,
   onFocus,
+  onMove,
 }) {
   const [items, setItems] = useState([]);
   const [item, setItem] = useState(emptyItem);
@@ -61,6 +64,7 @@ export default function Items({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const dragHandlers = useWindowDrag({ geometry, maximized, onFocus, onMove });
 
   const findItems = useCallback(async (query = "") => {
     setLoading(true);
@@ -173,9 +177,9 @@ export default function Items({
         }),
       }}
       aria-labelledby="items-title"
-      onPointerDown={onFocus}
+      {...dragHandlers}
     >
-      <div className="transaction-screen-header items-screen-header mb-[18px] flex items-start justify-between">
+      <div className="transaction-screen-header items-screen-header mb-[18px] flex items-start justify-between" data-window-drag-handle>
         <div>
           <p className="eyebrow">MASTERS</p>
           <h1 id="items-title" className="m-0 text-[clamp(24px,3vw,30px)] font-bold tracking-[-1px] text-[#1c2b24] dark:text-[#e3ebe6]">{isFindScreen ? "Find Items" : "Items"}</h1>

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { apiUrl } from "../api";
+import useWindowDrag from "../hooks/useWindowDrag";
 
-const API_URL = "http://localhost:5000/api/accounts";
+const API_URL = apiUrl("/api/accounts");
 async function readApiResponse(response) {
   const contentType = response.headers.get("content-type") || "";
   if (!contentType.toLowerCase().includes("application/json")) {
@@ -28,6 +30,8 @@ const emptyAccount = {
   street: "",
   area: "",
   city: "",
+  state: "",
+  gstin: "",
   phone: "",
   cell: "",
   mailid: "",
@@ -35,12 +39,14 @@ const emptyAccount = {
   showin: "customer",
 };
 const fields = [
-  { name: "code", label: "Code", required: true },
-  { name: "name", label: "Name", required: true },
+  { name: "code", label: "Code", required: true, maxLength: 10, inputMode: "numeric", pattern: "[0-9]{1,10}" },
+  { name: "name", label: "Name", required: true, maxLength: 255 },
   { name: "doorno", label: "Door no." },
   { name: "street", label: "Street" },
   { name: "area", label: "Area" },
   { name: "city", label: "City" },
+  { name: "state", label: "State", maxLength: 100 },
+  { name: "gstin", label: "GSTIN", maxLength: 15 },
   { name: "phone", label: "Phone", type: "tel" },
   { name: "cell", label: "Cell", type: "tel" },
   { name: "mailid", label: "Mail ID", type: "email" },
@@ -62,6 +68,7 @@ export default function CustomerSuppliers({
   onMaximize,
   onClose,
   onFocus,
+  onMove,
 }) {
   const [accounts, setAccounts] = useState([]);
   const [account, setAccount] = useState(emptyAccount);
@@ -70,6 +77,7 @@ export default function CustomerSuppliers({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const dragHandlers = useWindowDrag({ geometry, maximized, onFocus, onMove });
 
   const findAccounts = useCallback(async (query = "") => {
     setLoading(true);
@@ -181,9 +189,9 @@ export default function CustomerSuppliers({
         }),
       }}
       aria-labelledby="accounts-title"
-      onPointerDown={onFocus}
+      {...dragHandlers}
     >
-      <div className="transaction-screen-header accounts-screen-header mb-[18px] flex items-start justify-between">
+      <div className="transaction-screen-header accounts-screen-header mb-[18px] flex items-start justify-between" data-window-drag-handle>
         <div>
           <p className="eyebrow">MASTERS</p>
           <h1 id="accounts-title" className="m-0 text-[clamp(24px,3vw,30px)] font-bold tracking-[-1px] text-[#1c2b24] dark:text-[#e3ebe6]">Customers / Suppliers</h1>
@@ -226,11 +234,19 @@ export default function CustomerSuppliers({
                   className={input}
                   type={field.type || "text"}
                   name={field.name}
+                  maxLength={field.maxLength}
+                  inputMode={field.inputMode}
+                  pattern={field.pattern}
                   value={account[field.name] ?? ""}
                   required={field.required}
                   readOnly={isReadOnly || (isEditing && field.name === "code")}
                   onChange={(event) =>
-                    setAccount((current) => ({ ...current, [field.name]: event.target.value }))
+                    setAccount((current) => ({
+                      ...current,
+                      [field.name]: field.name === "code"
+                        ? event.target.value.replace(/\D/g, "").slice(0, 10)
+                        : event.target.value,
+                    }))
                   }
                 />
               </label>
@@ -313,6 +329,8 @@ export default function CustomerSuppliers({
                   <th className={tableHeader} scope="col">Code</th>
                   <th className={tableHeader} scope="col">Name</th>
                   <th className={tableHeader} scope="col">City</th>
+                  <th className={tableHeader} scope="col">State</th>
+                  <th className={tableHeader} scope="col">GSTIN</th>
                   <th className={tableHeader} scope="col">Cell</th>
                   <th className={tableHeader} scope="col">Show in</th>
                   <th className={tableHeader} scope="col">Active</th>
@@ -328,6 +346,8 @@ export default function CustomerSuppliers({
                     <td className={tableCell}>{row.code}</td>
                     <td className={tableCell}>{row.name}</td>
                     <td className={tableCell}>{row.city}</td>
+                    <td className={tableCell}>{row.state}</td>
+                    <td className={tableCell}>{row.gstin}</td>
                     <td className={tableCell}>{row.cell}</td>
                     <td className={tableCell}>{String(row.showin || "").toLowerCase() === "suplier" ? "Supplier" : row.showin}</td>
                     <td className={tableCell}>{row.active ? "Yes" : "No"}</td>
@@ -335,7 +355,7 @@ export default function CustomerSuppliers({
                 ))}
                 {!loading && accounts.length === 0 && (
                   <tr>
-                    <td className="border-b border-[#edf1ef] p-6 text-center text-[#87928c] dark:border-[#2a3931]" colSpan="6">No accounts to display.</td>
+                    <td className="border-b border-[#edf1ef] p-6 text-center text-[#87928c] dark:border-[#2a3931]" colSpan="8">No accounts to display.</td>
                   </tr>
                 )}
               </tbody>
@@ -355,7 +375,7 @@ export default function CustomerSuppliers({
               >
                 <span className="break-words font-semibold text-[#1d704f] dark:text-[#8bd1ac]">{row.code} · {row.name}</span>
                 <span className="break-words text-xs text-[#536159] dark:text-[#b2c0b7]">
-                  {[row.city, row.cell, String(row.showin || "").toLowerCase() === "suplier" ? "Supplier" : row.showin, row.active ? "Active" : "Inactive"].filter(Boolean).join(" · ")}
+                  {[row.city, row.state, row.gstin, row.cell, String(row.showin || "").toLowerCase() === "suplier" ? "Supplier" : row.showin, row.active ? "Active" : "Inactive"].filter(Boolean).join(" · ")}
                 </span>
               </button>
             ))}

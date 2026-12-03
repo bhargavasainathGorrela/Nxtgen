@@ -1,6 +1,12 @@
 import { useState } from "react";
+import useWindowDrag from "../hooks/useWindowDrag";
 
-const field = (name, label, options = {}) => ({ name, label, ...options });
+const field = (name, label, options = {}) => ({
+  name,
+  label,
+  ...(name === "name" ? { maxLength: 255 } : {}),
+  ...options,
+});
 
 export const masterConfigs = {
   Doctors: {
@@ -109,6 +115,7 @@ export default function MasterEntry({
   onMaximize,
   onClose,
   onFocus,
+  onMove,
 }) {
   const emptyEntry = Object.fromEntries([
     ...config.fields.map(({ name, defaultValue, options }) => [
@@ -125,6 +132,7 @@ export default function MasterEntry({
   const [isFindScreen, setIsFindScreen] = useState(false);
   const [error, setError] = useState(initialData.error);
   const [notice, setNotice] = useState("");
+  const dragHandlers = useWindowDrag({ geometry, maximized, onFocus, onMove });
 
   const persistEntries = (updatedEntries) => {
     localStorage.setItem(config.storageKey, JSON.stringify(updatedEntries));
@@ -220,9 +228,9 @@ export default function MasterEntry({
         }),
       }}
       aria-labelledby="master-entry-title"
-      onPointerDown={onFocus}
+      {...dragHandlers}
     >
-      <div className="transaction-screen-header master-screen-header mb-[18px] flex items-start justify-between">
+      <div className="transaction-screen-header master-screen-header mb-[18px] flex items-start justify-between" data-window-drag-handle>
         <div>
           <p className="eyebrow">MASTERS</p>
           <h1 id="master-entry-title" className="m-0 text-[clamp(24px,3vw,30px)] font-bold tracking-[-1px] text-[#1c2b24] dark:text-[#e3ebe6]">
@@ -292,6 +300,7 @@ export default function MasterEntry({
                       type={currentField.type || "text"}
                       name={currentField.name}
                       value={entry[currentField.name] ?? ""}
+                      maxLength={currentField.maxLength}
                       required={currentField.required}
                       min={currentField.min}
                       step={currentField.step}

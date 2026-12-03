@@ -1,4 +1,5 @@
 import { useState } from "react";
+import useWindowDrag from "../hooks/useWindowDrag";
 
 const STORAGE_KEY = "stockwise-firm-details";
 const fields = [
@@ -26,16 +27,18 @@ function readFirmDetails() {
 export default function FirmDetails({
   minimized,
   maximized,
-  zIndex,
+  geometry,
   onMinimize,
   onMaximize,
   onClose,
   onFocus,
+  onMove,
 }) {
   const [savedDetails, setSavedDetails] = useState(readFirmDetails);
   const [details, setDetails] = useState(savedDetails);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const dragHandlers = useWindowDrag({ geometry, maximized, onFocus, onMove });
 
   if (minimized) return null;
 
@@ -66,9 +69,17 @@ export default function FirmDetails({
   return (
     <section
       className={`firm-details-window${maximized ? " is-maximized" : ""}`}
-      style={{ zIndex }}
+      style={{
+        zIndex: geometry.zIndex,
+        ...(maximized ? {} : {
+          left: geometry.left,
+          top: geometry.top,
+          width: geometry.width,
+          height: geometry.height,
+        }),
+      }}
       aria-labelledby="firm-details-title"
-      onPointerDown={onFocus}
+      {...dragHandlers}
     >
       <header className="firm-details-header" data-window-drag-handle>
         <div>

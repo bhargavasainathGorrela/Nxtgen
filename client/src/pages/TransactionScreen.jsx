@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { apiUrl } from "../api";
 
-const API_URL = "http://localhost:5000/api/transactions";
+const API_URL = apiUrl("/api/transactions");
 const TRANSACTION_TYPES = {
   sale: { title: "Sale", accountType: "customer", hasImport: false },
   purchase: { title: "Purchase", accountType: "supplier", hasImport: true },
@@ -163,7 +164,7 @@ export default function TransactionScreen({
   onResize,
 }) {
   const config = TRANSACTION_TYPES[type];
-  const isSaleScreen = type === "sale" || type === "saleReturn";
+  const isSaleScreen = type === "sale" || type === "saleReturn" || type === "purchase";
   const screenKey = `${type}-${windowId}`;
   const [accounts, setAccounts] = useState([]);
   const [items, setItems] = useState([]);
@@ -301,7 +302,7 @@ export default function TransactionScreen({
       try {
         const [accountsResponse, itemsResponse, nextResponse] = await Promise.all([
           fetch(`${API_URL}/accounts?type=${type}`),
-          fetch("http://localhost:5000/api/items?search="),
+          fetch(apiUrl("/api/items?search=")),
           fetch(`${API_URL}/next-numbers?type=${type}`),
         ]);
         const [accountData, itemData, numberData] = await Promise.all([
@@ -370,7 +371,7 @@ export default function TransactionScreen({
     if (!itemCode || items.some((item) => item.code === itemCode)) return;
     try {
       const response = await fetch(
-        `http://localhost:5000/api/items?search=${encodeURIComponent(itemCode)}`,
+        apiUrl(`/api/items?search=${encodeURIComponent(itemCode)}`),
       );
       const data = await readApiResponse(response);
       const selected = data.items.find((item) => item.code === itemCode);
@@ -648,8 +649,8 @@ export default function TransactionScreen({
           >
             Find
           </button>
-          {type === "sale" && (
-            <button type="button" className={`${button} ${primaryButton}`} onClick={() => onNewWindow("sale")}>+ New Sale</button>
+          {(type === "sale" || type === "purchase") && (
+            <button type="button" className={`${button} ${primaryButton}`} onClick={() => onNewWindow(type)}>+ New {config.title}</button>
           )}
           <button type="button" className="grid h-[34px] w-[34px] place-items-center rounded-md border border-[#dfe7e2] bg-white text-[21px] text-[#536159] hover:bg-[#f3f8f5] dark:border-[#38483f] dark:bg-[#1a241f] dark:text-[#d3ded7]" aria-label="Minimize screen" title="Minimize" onClick={onMinimize}>−</button>
           <button type="button" className="grid h-[34px] w-[34px] place-items-center rounded-md border border-[#dfe7e2] bg-white text-[15px] text-[#536159] hover:bg-[#f3f8f5] dark:border-[#38483f] dark:bg-[#1a241f] dark:text-[#d3ded7]" aria-label={maximized ? "Restore screen size" : "Maximize screen"} title={maximized ? "Restore" : "Maximize"} onClick={onMaximize}>{maximized ? "❐" : "□"}</button>

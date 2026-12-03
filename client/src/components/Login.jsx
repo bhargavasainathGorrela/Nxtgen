@@ -1,6 +1,7 @@
 // client/src/components/Login.jsx
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { apiUrl } from '../api';
 
 const PRESET_COLORS = [
   '#fecaca', '#fed7aa', '#fef08a', '#bbf7d0',
@@ -97,7 +98,7 @@ export default function Login() {
     setError('');
     setLoading(true);
     try {
-      const resp = await fetch('http://localhost:5000/api/login', {
+      const resp = await fetch(apiUrl('/api/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),

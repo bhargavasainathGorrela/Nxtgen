@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { apiUrl } from "../api";
 import CustomerSuppliers from "./CustomerSuppliers";
 import FirmDetails from "./FirmDetails";
 import Items from "./Items";
@@ -8,6 +9,71 @@ import TransactionScreen from "./TransactionScreen";
 import "./Home.css";
 
 const USER_STORAGE_KEY = "stockwise-user";
+const LOCAL_SETTINGS_STORAGE_KEYS = {
+  pageBackground: "stockwise-local-page-background",
+  screenBackground: "stockwise-local-screen-background",
+  textColor: "stockwise-local-text-color",
+  textBackground: "stockwise-local-text-background",
+  fontSize: "stockwise-local-font-size",
+};
+const LOCAL_THEME_PRESET_STORAGE_KEY = "stockwise-local-theme-preset";
+const LOCAL_THEME_PRESETS = [
+  {
+    id: "default",
+    label: "Default",
+    mode: null,
+    colors: null,
+    preview: "linear-gradient(135deg, #f7f9f8 50%, #1a241f 50%)",
+  },
+  {
+    id: "light",
+    label: "Light",
+    mode: "light",
+    colors: {
+      pageBackground: "#f7f9f8",
+      screenBackground: "#ffffff",
+      textColor: "#17231f",
+      textBackground: "#ffffff",
+    },
+    preview: "linear-gradient(135deg, #f7f9f8 50%, #ffffff 50%)",
+  },
+  {
+    id: "dark",
+    label: "Dark",
+    mode: "dark",
+    colors: {
+      pageBackground: "#111815",
+      screenBackground: "#1a241f",
+      textColor: "#e3ebe6",
+      textBackground: "#222f28",
+    },
+    preview: "linear-gradient(135deg, #111815 50%, #1a241f 50%)",
+  },
+  {
+    id: "ocean",
+    label: "Ocean",
+    mode: "light",
+    colors: {
+      pageBackground: "#eaf3f8",
+      screenBackground: "#f8fcff",
+      textColor: "#17364b",
+      textBackground: "#edf6fb",
+    },
+    preview: "linear-gradient(135deg, #eaf3f8 50%, #17364b 50%)",
+  },
+  {
+    id: "lavender",
+    label: "Lavender",
+    mode: "light",
+    colors: {
+      pageBackground: "#f1eef8",
+      screenBackground: "#fbfaff",
+      textColor: "#352d4a",
+      textBackground: "#f5f2fb",
+    },
+    preview: "linear-gradient(135deg, #f1eef8 50%, #352d4a 50%)",
+  },
+];
 const NEWS_BACKGROUNDS = {
   india: "photo-1524492412937-b28074a5d7da",
   hyderabad: "photo-1519501025264-65ba15a82390",
@@ -31,6 +97,21 @@ function getNewsBackground(title, region) {
       ? NEWS_BACKGROUNDS.hyderabad
       : NEWS_BACKGROUNDS.india;
   return `https://images.unsplash.com/${imageId}?auto=format&fit=crop&w=1600&q=80`;
+}
+
+function getStoredColorSetting(key) {
+  const value = localStorage.getItem(key);
+  return /^#[0-9a-f]{6}$/i.test(value || "") ? value : null;
+}
+
+function getStoredFontSize() {
+  const value = Number(localStorage.getItem(LOCAL_SETTINGS_STORAGE_KEYS.fontSize));
+  return Number.isInteger(value) && value >= 12 && value <= 24 ? value : null;
+}
+
+function getStoredThemePreset() {
+  const value = localStorage.getItem(LOCAL_THEME_PRESET_STORAGE_KEY);
+  return LOCAL_THEME_PRESETS.some((preset) => preset.id === value) ? value : "default";
 }
 
 const settingsItems = [
@@ -213,6 +294,14 @@ export default function Home() {
   const [openSubmenu, setOpenSubmenu] = useState(null);
   const [isMainNavOpen, setIsMainNavOpen] = useState(false);
   const [activeView, setActiveView] = useState("dashboard");
+  const [localSettings, setLocalSettings] = useState(() => ({
+    pageBackground: getStoredColorSetting(LOCAL_SETTINGS_STORAGE_KEYS.pageBackground),
+    screenBackground: getStoredColorSetting(LOCAL_SETTINGS_STORAGE_KEYS.screenBackground),
+    textColor: getStoredColorSetting(LOCAL_SETTINGS_STORAGE_KEYS.textColor),
+    textBackground: getStoredColorSetting(LOCAL_SETTINGS_STORAGE_KEYS.textBackground),
+    fontSize: getStoredFontSize(),
+  }));
+  const [selectedLocalTheme, setSelectedLocalTheme] = useState(getStoredThemePreset);
   const [itemsWindow, setItemsWindow] = useState(null);
   const [masterWindows, setMasterWindows] = useState({});
   const [accountWindow, setAccountWindow] = useState(null);
@@ -367,7 +456,7 @@ export default function Home() {
     let isMounted = true;
     const loadNews = async () => {
       try {
-        const response = await fetch("http://localhost:5000/api/news");
+        const response = await fetch(apiUrl("/api/news"));
         const contentType = response.headers.get("content-type") || "";
         if (!contentType.toLowerCase().includes("application/json")) {
           throw new Error(
@@ -411,6 +500,31 @@ export default function Home() {
     return () => window.clearInterval(slideInterval);
   }, [newsItems.length]);
 
+  useEffect(() => {
+    Object.entries(localSettings).forEach(([setting, value]) => {
+      const storageKey = LOCAL_SETTINGS_STORAGE_KEYS[setting];
+      if (value === null) {
+        localStorage.removeItem(storageKey);
+      } else {
+        localStorage.setItem(storageKey, String(value));
+      }
+    });
+  }, [localSettings]);
+
+  useEffect(() => {
+    localStorage.setItem(LOCAL_THEME_PRESET_STORAGE_KEY, selectedLocalTheme);
+  }, [selectedLocalTheme]);
+
+  useEffect(() => {
+    if (localSettings.fontSize === null) return undefined;
+    const root = document.documentElement;
+    const previousFontSize = root.style.fontSize;
+    root.style.fontSize = `${localSettings.fontSize}px`;
+    return () => {
+      root.style.fontSize = previousFontSize;
+    };
+  }, [localSettings.fontSize]);
+
   const initials = userName
     .trim()
     .split(/\s+/)
@@ -451,9 +565,16 @@ export default function Home() {
 
   const openFirmDetails = () => {
     transactionZIndex.current += 1;
+    const width = Math.min(900, window.innerWidth * 0.86, window.innerWidth - 32);
+    const height = Math.min(700, Math.max(240, window.innerHeight - 112));
     setFirmDetailsWindow((current) => ({
+      ...current,
       minimized: false,
       maximized: current?.maximized || false,
+      left: current?.left ?? Math.max(16, (window.innerWidth - width) / 2),
+      top: current?.top ?? Math.max(72, Math.min(96, window.innerHeight - height - 16)),
+      width: current?.width ?? width,
+      height: current?.height ?? height,
       zIndex: transactionZIndex.current,
     }));
     setIsSettingsMenuOpen(false);
@@ -667,8 +788,47 @@ export default function Home() {
       openMasterWindow(label);
     } else if (transactionViews[label]) {
       openTransactionWindow(transactionViews[label]);
+    } else if (label === "Local Settings") {
+      setActiveView("local-settings");
     }
     closeMenus();
+  };
+
+  const updateLocalSetting = (setting, value) => {
+    setLocalSettings((current) => ({ ...current, [setting]: value }));
+  };
+
+  const resetLocalSettings = () => {
+    setLocalSettings({
+      pageBackground: null,
+      screenBackground: null,
+      textColor: null,
+      textBackground: null,
+      fontSize: null,
+    });
+    setSelectedLocalTheme("default");
+  };
+
+  const selectLocalTheme = (themeId) => {
+    const preset = LOCAL_THEME_PRESETS.find((theme) => theme.id === themeId);
+    if (!preset) return;
+    setSelectedLocalTheme(preset.id);
+    if (preset.colors) {
+      setLocalSettings((current) => ({ ...current, ...preset.colors }));
+    } else {
+      setLocalSettings((current) => ({
+        ...current,
+        pageBackground: null,
+        screenBackground: null,
+        textColor: null,
+        textBackground: null,
+      }));
+    }
+    if (preset.mode) {
+      const isDark = preset.mode === "dark";
+      localStorage.setItem("stockwise-theme", isDark ? "dark" : "light");
+      setIsDarkMode(isDark);
+    }
   };
 
   const handleLogout = () => {
@@ -677,7 +837,19 @@ export default function Home() {
   };
 
   return (
-    <main className="home-page" data-theme={isDarkMode ? "dark" : "light"}>
+    <main
+      className="home-page"
+      data-theme={isDarkMode ? "dark" : "light"}
+      data-local-screen-background={localSettings.screenBackground ? "custom" : undefined}
+      data-local-text-color={localSettings.textColor ? "custom" : undefined}
+      data-local-text-background={localSettings.textBackground ? "custom" : undefined}
+      style={{
+        "--local-page-background": localSettings.pageBackground || undefined,
+        "--local-screen-background": localSettings.screenBackground || undefined,
+        "--local-text-color": localSettings.textColor || undefined,
+        "--local-text-background": localSettings.textBackground || undefined,
+      }}
+    >
       <header className="topbar print:hidden">
         <div className="settings-menu-container relative mr-4 flex shrink-0 items-center gap-3" ref={settingsMenuRef}>
           <button
@@ -912,6 +1084,103 @@ export default function Home() {
             </button>
           </div>
         </div>
+      ) : activeView === "local-settings" ? (
+        <section className="local-settings-screen" aria-labelledby="local-settings-title">
+          <header className="local-settings-heading">
+            <div>
+              <p className="eyebrow">TOOLS / MISC</p>
+              <h1 id="local-settings-title">Local Settings</h1>
+              <p>Customize colors and text size across this app on this device.</p>
+            </div>
+          </header>
+          <div className="local-settings-card">
+            <section className="local-settings-themes" aria-labelledby="local-settings-themes-title">
+              <div className="local-settings-section-heading">
+                <h2 id="local-settings-themes-title">Themes</h2>
+                <p>Choose a preset or fine-tune its colors below.</p>
+              </div>
+              <div className="local-theme-options">
+                {LOCAL_THEME_PRESETS.map((theme) => (
+                  <button
+                    className={`local-theme-option${selectedLocalTheme === theme.id ? " is-selected" : ""}`}
+                    type="button"
+                    key={theme.id}
+                    aria-pressed={selectedLocalTheme === theme.id}
+                    onClick={() => selectLocalTheme(theme.id)}
+                  >
+                    <span className="local-theme-swatch" style={{ background: theme.preview }} aria-hidden="true" />
+                    <span>{theme.label}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+            <div className="local-settings-options">
+              {[
+                {
+                  key: "pageBackground",
+                  label: "Page background",
+                  description: "The overall application background.",
+                  fallback: isDarkMode ? "#111815" : "#f7f9f8",
+                },
+                {
+                  key: "screenBackground",
+                  label: "Screen and panel background",
+                  description: "Backgrounds for open screens, panels, and cards.",
+                  fallback: isDarkMode ? "#1a241f" : "#ffffff",
+                },
+                {
+                  key: "textColor",
+                  label: "Text color",
+                  description: "Text across the dashboard and open screens.",
+                  fallback: isDarkMode ? "#e3ebe6" : "#17231f",
+                },
+                {
+                  key: "textBackground",
+                  label: "Text field background",
+                  description: "Backgrounds for text inputs and selected text.",
+                  fallback: isDarkMode ? "#1a241f" : "#ffffff",
+                },
+              ].map(({ key, label, description, fallback }) => (
+                <label className="local-settings-option" key={key} htmlFor={`local-setting-${key}`}>
+                  <span className="local-settings-option-copy">
+                    <strong>{label}</strong>
+                    <small>{description}</small>
+                  </span>
+                  <input
+                    id={`local-setting-${key}`}
+                    type="color"
+                    value={localSettings[key] || fallback}
+                    onChange={(event) => updateLocalSetting(key, event.target.value)}
+                  />
+                </label>
+              ))}
+              <label className="local-settings-option" htmlFor="local-setting-font-size">
+                <span className="local-settings-option-copy">
+                  <strong>Font size</strong>
+                  <small>Adjust the text scale across the app.</small>
+                </span>
+                <span className="local-settings-font-control">
+                  <input
+                    id="local-setting-font-size"
+                    type="range"
+                    min="12"
+                    max="24"
+                    step="1"
+                    value={localSettings.fontSize || 16}
+                    onChange={(event) => updateLocalSetting("fontSize", Number(event.target.value))}
+                  />
+                  <output htmlFor="local-setting-font-size">{localSettings.fontSize || 16}px</output>
+                </span>
+              </label>
+            </div>
+            <footer className="local-settings-footer">
+              <p role="status">Settings are saved automatically on this device.</p>
+              <button type="button" className="local-settings-reset" onClick={resetLocalSettings}>
+                Reset to defaults
+              </button>
+            </footer>
+          </div>
+        </section>
       ) : (
       <>
       <section className="welcome-section">
@@ -1037,6 +1306,7 @@ export default function Home() {
           onMaximize={toggleAccountWindowMaximized}
           onClose={closeAccountWindow}
           onFocus={activateAccountWindow}
+          onMove={(left, top) => setAccountWindow((current) => current && ({ ...current, left, top }))}
         />
       )}
       {itemsWindow && (
@@ -1049,6 +1319,7 @@ export default function Home() {
           onMaximize={toggleItemsWindowMaximized}
           onClose={closeItemsWindow}
           onFocus={activateItemsWindow}
+          onMove={(left, top) => setItemsWindow((current) => current && ({ ...current, left, top }))}
         />
       )}
       {Object.entries(masterWindows).map(([masterName, masterWindow]) => (
@@ -1063,17 +1334,22 @@ export default function Home() {
           onMaximize={() => toggleMasterWindowMaximized(masterName)}
           onClose={() => closeMasterWindow(masterName)}
           onFocus={() => activateMasterWindow(masterName)}
+          onMove={(left, top) => setMasterWindows((current) => ({
+            ...current,
+            [masterName]: { ...current[masterName], left, top },
+          }))}
         />
       ))}
       {firmDetailsWindow && (
         <FirmDetails
           minimized={firmDetailsWindow.minimized}
           maximized={firmDetailsWindow.maximized}
-          zIndex={firmDetailsWindow.zIndex}
+          geometry={firmDetailsWindow}
           onMinimize={minimizeFirmDetails}
           onMaximize={toggleFirmDetailsMaximized}
           onClose={() => setFirmDetailsWindow(null)}
           onFocus={activateFirmDetails}
+          onMove={(left, top) => setFirmDetailsWindow((current) => current && ({ ...current, left, top }))}
         />
       )}
       {transactionWindows.map((window) => (
