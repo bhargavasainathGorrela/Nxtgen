@@ -58,6 +58,32 @@ const primaryButton = "border-[#23815c] bg-[#23815c] !text-white hover:border-[#
 const fieldLabel = "text-xs font-semibold text-[#536159] dark:text-[#b2c0b7]";
 const tableHeader = "border-b border-[#edf1ef] bg-[#f7f9f8] px-3 py-[11px] text-left text-[11px] font-semibold uppercase tracking-[0.4px] text-[#728078] dark:border-[#2a3931] dark:bg-[#222f28] dark:text-[#9eada4]";
 const tableCell = "whitespace-nowrap border-b border-[#edf1ef] px-3 py-[11px] text-left dark:border-[#2a3931]";
+const citiesByState = {
+  "Andhra Pradesh": [
+    "Amalapuram", "Anakapalli", "Anantapur", "Bapatla", "Bhimavaram",
+    "Chittoor", "Eluru", "Guntur", "Kadapa", "Kakinada", "Kurnool",
+    "Machilipatnam", "Nandyal", "Narasaraopet", "Nellore", "Ongole",
+    "Paderu", "Parvathipuram", "Puttaparthi", "Rajamahendravaram",
+    "Rayachoti", "Srikakulam", "Tirupati", "Vijayawada", "Visakhapatnam",
+    "Vizianagaram",
+  ],
+  Telangana: [
+    "Adilabad", "Asifabad", "Bhongir", "Bhupalpally", "Gadwal",
+    "Hanamkonda", "Hyderabad", "Jagtial", "Jangaon", "Kamareddy",
+    "Karimnagar", "Khammam", "Kothagudem", "Mahabubabad", "Mahabubnagar",
+    "Mancherial", "Medak", "Mulugu", "Nagarkurnool", "Nalgonda",
+    "Narayanpet", "Nirmal", "Nizamabad", "Peddapalli", "Sangareddy",
+    "Shamirpet", "Sircilla", "Siddipet", "Suryapet", "Vikarabad",
+    "Wanaparthy", "Warangal",
+  ],
+};
+
+function normalizeAccountState(value) {
+  const normalized = String(value || "").trim().toLowerCase();
+  if (["ap", "andhra", "andhra pradesh"].includes(normalized)) return "Andhra Pradesh";
+  if (["ts", "telangana"].includes(normalized)) return "Telangana";
+  return String(value || "").trim();
+}
 
 export default function CustomerSuppliers({
   minimized,
@@ -69,12 +95,15 @@ export default function CustomerSuppliers({
   onClose,
   onFocus,
   onMove,
+  onAccountsChanged,
 }) {
   const [accounts, setAccounts] = useState([]);
   const [account, setAccount] = useState(emptyAccount);
   const [search, setSearch] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [mode, setMode] = useState("view");
   const [loading, setLoading] = useState(false);
+  const [generatingCode, setGeneratingCode] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const dragHandlers = useWindowDrag({ geometry, maximized, onFocus, onMove });
@@ -101,9 +130,19 @@ export default function CustomerSuppliers({
     findAccounts();
   }, [findAccounts]);
 
+  useEffect(() => {
+    if (!pickerOpen) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setPickerOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [pickerOpen]);
+
   const selectAccount = (selectedAccount) => {
     setAccount({ ...emptyAccount, ...selectedAccount, active: Boolean(selectedAccount.active) });
     setMode("view");
+    setPickerOpen(false);
     setError("");
     setNotice("");
   };
@@ -111,6 +150,7 @@ export default function CustomerSuppliers({
   const startAdd = () => {
     setAccount(emptyAccount);
     setMode("add");
+    setPickerOpen(false);
     setError("");
     setNotice("");
   };
@@ -118,8 +158,27 @@ export default function CustomerSuppliers({
   const cancel = () => {
     setAccount(emptyAccount);
     setMode("view");
+    setPickerOpen(false);
     setError("");
     setNotice("");
+  };
+
+  const generateAccountCode = async () => {
+    setGeneratingCode(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch(`${API_URL}/next-code`);
+      const data = await readApiResponse(response);
+      if (!/^\d{1,10}$/.test(String(data.code ?? ""))) {
+        throw new Error("The server returned an invalid account code.");
+      }
+      setAccount((current) => ({ ...current, code: String(data.code) }));
+    } catch (requestError) {
+      setError(requestError.message || "Unable to generate an account code.");
+    } finally {
+      setGeneratingCode(false);
+    }
   };
 
   const saveAccount = async (event) => {
@@ -141,6 +200,7 @@ export default function CustomerSuppliers({
       setAccount({ ...emptyAccount, ...data.account, active: Boolean(data.account.active) });
       setMode("view");
       await findAccounts(search);
+      await onAccountsChanged?.();
       setNotice(isAdding ? "Customer/supplier added." : "Customer/supplier updated.");
     } catch (requestError) {
       setError(requestError.message || "Unable to reach the server.");
@@ -164,6 +224,7 @@ export default function CustomerSuppliers({
       setAccount(emptyAccount);
       setMode("view");
       await findAccounts(search);
+      await onAccountsChanged?.();
       setNotice("Customer/supplier removed.");
     } catch (requestError) {
       setError(requestError.message || "Unable to reach the server.");
@@ -209,6 +270,7 @@ export default function CustomerSuppliers({
           className="grid grid-cols-[auto_minmax(180px,1fr)_auto] items-center gap-3 border-b border-[#edf1ef] pb-5 dark:border-[#2a3931] max-[520px]:grid-cols-[1fr_auto]"
           onSubmit={(event) => {
             event.preventDefault();
+            setPickerOpen(true);
             findAccounts(search);
           }}
         >
@@ -227,30 +289,87 @@ export default function CustomerSuppliers({
 
         <form onSubmit={saveAccount}>
           <div className="grid grid-cols-4 gap-4 py-5 max-[760px]:grid-cols-2 max-[520px]:grid-cols-1">
-            {fields.map((field) => (
-              <label className="grid gap-[7px]" key={field.name}>
-                <span className={fieldLabel}>{field.label}{field.required && <span className="text-[#ba4b41]"> *</span>}</span>
-                <input
-                  className={input}
-                  type={field.type || "text"}
-                  name={field.name}
-                  maxLength={field.maxLength}
-                  inputMode={field.inputMode}
-                  pattern={field.pattern}
-                  value={account[field.name] ?? ""}
-                  required={field.required}
-                  readOnly={isReadOnly || (isEditing && field.name === "code")}
-                  onChange={(event) =>
-                    setAccount((current) => ({
-                      ...current,
-                      [field.name]: field.name === "code"
-                        ? event.target.value.replace(/\D/g, "").slice(0, 10)
-                        : event.target.value,
-                    }))
-                  }
-                />
-              </label>
-            ))}
+            {fields.map((field) => {
+              const fieldId = `account-${field.name}`;
+              const selectedState = normalizeAccountState(account.state);
+              const cityOptions = citiesByState[selectedState];
+
+              return (
+                <div className="grid gap-[7px]" key={field.name}>
+                  <label className={fieldLabel} htmlFor={fieldId}>
+                    {field.label}{field.required && <span className="text-[#ba4b41]"> *</span>}
+                  </label>
+                  {field.name === "state" ? (
+                    <select
+                      className={input}
+                      id={fieldId}
+                      name="state"
+                      value={selectedState}
+                      disabled={isReadOnly}
+                      onChange={(event) => {
+                        const nextState = event.target.value;
+                        setAccount((current) => {
+                          const currentState = normalizeAccountState(current.state);
+                          const nextCities = citiesByState[nextState] || [];
+                          return {
+                            ...current,
+                            state: nextState,
+                            city: currentState === nextState || nextCities.includes(current.city)
+                              ? current.city
+                              : "",
+                          };
+                        });
+                      }}
+                    >
+                      <option value="">Select state</option>
+                      <option value="Andhra Pradesh">Andhra Pradesh (AP)</option>
+                      <option value="Telangana">Telangana</option>
+                      {selectedState && !citiesByState[selectedState] && (
+                        <option value={selectedState}>{selectedState}</option>
+                      )}
+                    </select>
+                  ) : field.name === "city" && cityOptions ? (
+                    <select
+                      className={input}
+                      id={fieldId}
+                      name="city"
+                      value={account.city ?? ""}
+                      disabled={isReadOnly}
+                      onChange={(event) =>
+                        setAccount((current) => ({ ...current, city: event.target.value }))
+                      }
+                    >
+                      <option value="">Select city</option>
+                      {cityOptions.map((city) => <option value={city} key={city}>{city}</option>)}
+                      {account.city && !cityOptions.includes(account.city) && (
+                        <option value={account.city}>{account.city}</option>
+                      )}
+                    </select>
+                  ) : (
+                    <input
+                      className={input}
+                      id={fieldId}
+                      type={field.type || "text"}
+                      name={field.name}
+                      maxLength={field.maxLength}
+                      inputMode={field.inputMode}
+                      pattern={field.pattern}
+                      value={account[field.name] ?? ""}
+                      required={field.required}
+                      readOnly={isReadOnly || (isEditing && field.name === "code")}
+                      onChange={(event) =>
+                        setAccount((current) => ({
+                          ...current,
+                          [field.name]: field.name === "code"
+                            ? event.target.value.replace(/\D/g, "").slice(0, 10)
+                            : event.target.value,
+                        }))
+                      }
+                    />
+                  )}
+                </div>
+              );
+            })}
             <label className="grid gap-[7px]">
               <span className={fieldLabel}>Show in</span>
               <select
@@ -263,7 +382,7 @@ export default function CustomerSuppliers({
                 }
               >
                 <option value="customer">Customer</option>
-                <option value="suplier">Supplier</option>
+                <option value="supplier">Supplier</option>
                 <option value="both">Both</option>
               </select>
             </label>
@@ -282,8 +401,15 @@ export default function CustomerSuppliers({
           </div>
 
           <div className="flex flex-wrap gap-[9px] border-b border-[#edf1ef] pb-5 dark:border-[#2a3931]" aria-label="Customer and supplier actions">
-            <button className={button} type="button" onClick={cancel} disabled={loading}>Cancel</button>
-            <button className={button} type="button" onClick={startAdd} disabled={loading}>Add</button>
+            <button className={button} type="button" onClick={startAdd} disabled={loading || generatingCode}>Add</button>
+            <button
+              className={`${button} ${primaryButton} accounts-primary-action`}
+              type="button"
+              onClick={generateAccountCode}
+              disabled={mode !== "add" || loading || generatingCode}
+            >
+              {generatingCode ? "Generating..." : "Auto Code"}
+            </button>
             <button
               className={button}
               type="button"
@@ -297,12 +423,13 @@ export default function CustomerSuppliers({
               Edit
             </button>
             <button
-              className={`${button} ${primaryButton}`}
+              className={`${button} ${primaryButton} accounts-primary-action`}
               type="submit"
-              disabled={mode === "view" || loading}
+              disabled={mode === "view" || loading || generatingCode}
             >
               {loading ? "Saving..." : "Save"}
             </button>
+            <button className={button} type="button" onClick={cancel} disabled={loading || generatingCode}>Cancel</button>
             <button
               className={`${button} ml-auto text-[#a8403a] max-[520px]:ml-0`}
               type="button"
@@ -385,6 +512,90 @@ export default function CustomerSuppliers({
           </div>
         </div>
       </div>
+      {pickerOpen && (
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/50 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPickerOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-[860px] rounded-xl border border-[#e9efec] bg-white p-5 shadow-2xl dark:border-[#2a3931] dark:bg-[#1a241f] max-[520px]:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="account-picker-title"
+          >
+            <div className="mb-2 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="account-picker-title" className="m-0 text-lg font-semibold text-[#293a31] dark:text-[#e3ebe6]">
+                  Find customer / supplier
+                </h2>
+                <p className="mt-1 text-xs text-[#78857f] dark:text-[#b2c0b7]">
+                  {search ? `Results for "${search}"` : "Select a customer or supplier"}
+                </p>
+              </div>
+              <button
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-[#dfe7e2] bg-white text-lg text-[#536159] hover:bg-[#f3f8f5] dark:border-[#38483f] dark:bg-[#1a241f] dark:text-[#d3ded7]"
+                type="button"
+                aria-label="Close customer/supplier search"
+                onClick={() => setPickerOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="max-h-[65vh] overflow-y-auto pt-3">
+              {loading ? (
+                <p className="m-0 p-6 text-center text-sm text-[#78857f] dark:text-[#b2c0b7]" role="status">
+                  Searching customers and suppliers...
+                </p>
+              ) : error ? (
+                <p className="m-0 p-6 text-center text-sm text-[#b13d36]" role="alert">{error}</p>
+              ) : accounts.length === 0 ? (
+                <p className="m-0 p-6 text-center text-sm text-[#87928c]">
+                  No matching customers or suppliers.
+                </p>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border border-[#dfe7e2] dark:border-[#38483f]">
+                  <table className="w-full min-w-[520px] border-collapse text-left text-xs">
+                    <thead>
+                      <tr>
+                        <th className={tableHeader} scope="col">Code</th>
+                        <th className={tableHeader} scope="col">Name</th>
+                        <th className={tableHeader} scope="col">City</th>
+                        <th className={tableHeader} scope="col">Phone</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {accounts.map((row) => (
+                        <tr
+                          key={row.code}
+                          className="cursor-pointer text-[#46564e] hover:bg-[#f0f7f3] focus:bg-[#f0f7f3] focus:outline-none dark:text-[#b2c0b7] dark:hover:bg-[#26372e] dark:focus:bg-[#26372e]"
+                          tabIndex={0}
+                          aria-label={`Select ${row.name}, code ${row.code}`}
+                          onClick={() => selectAccount(row)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              selectAccount(row);
+                            }
+                          }}
+                        >
+                          <td className={tableCell}>
+                            <span className="font-semibold text-[#1d704f] dark:text-[#8bd1ac]">{row.code}</span>
+                          </td>
+                          <td className={tableCell}>{row.name}</td>
+                          <td className={tableCell}>{row.city}</td>
+                          <td className={tableCell}>{[row.phone, row.cell].filter(Boolean).join(" / ")}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

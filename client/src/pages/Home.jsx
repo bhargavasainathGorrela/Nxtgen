@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiUrl } from "../api";
+import AccountReport from "./AccountReport";
 import CustomerSuppliers from "./CustomerSuppliers";
 import FirmDetails from "./FirmDetails";
 import Items from "./Items";
@@ -74,31 +75,6 @@ const LOCAL_THEME_PRESETS = [
     preview: "linear-gradient(135deg, #f1eef8 50%, #352d4a 50%)",
   },
 ];
-const NEWS_BACKGROUNDS = {
-  india: "photo-1524492412937-b28074a5d7da",
-  hyderabad: "photo-1519501025264-65ba15a82390",
-  sports: "photo-1461896836934-ffe607ba8211",
-  technology: "photo-1518770660439-4636190af475",
-  business: "photo-1486406146926-c627a92ad1ab",
-  health: "photo-1576091160399-112ba8d25d1d",
-};
-
-function getNewsBackground(title, region) {
-  const headline = title.toLowerCase();
-  const topic = [
-    ["sports", /\b(cricket|football|sport|match|tournament|player|team)\b/],
-    ["technology", /\b(technology|tech|ai|digital|cyber|software|startup)\b/],
-    ["business", /\b(business|market|stock|economy|trade|company|industry)\b/],
-    ["health", /\b(health|hospital|medical|doctor|disease|medicine)\b/],
-  ].find(([, pattern]) => pattern.test(headline));
-  const imageId = topic
-    ? NEWS_BACKGROUNDS[topic[0]]
-    : region === "Hyderabad"
-      ? NEWS_BACKGROUNDS.hyderabad
-      : NEWS_BACKGROUNDS.india;
-  return `https://images.unsplash.com/${imageId}?auto=format&fit=crop&w=1600&q=80`;
-}
-
 function getStoredColorSetting(key) {
   const value = localStorage.getItem(key);
   return /^#[0-9a-f]{6}$/i.test(value || "") ? value : null;
@@ -175,7 +151,7 @@ const navigation = [
   {
     label: "Reports",
     icon: "reports",
-    items: ["Stock summary", "Sales report", "Purchase report", "Transactions"],
+    items: ["Customer Report", "Supplier Report"],
   },
   {
     label: "Masters",
@@ -304,15 +280,18 @@ export default function Home() {
   const [selectedLocalTheme, setSelectedLocalTheme] = useState(getStoredThemePreset);
   const [itemsWindow, setItemsWindow] = useState(null);
   const [masterWindows, setMasterWindows] = useState({});
+  const [reportWindows, setReportWindows] = useState({});
   const [accountWindow, setAccountWindow] = useState(null);
   const [firmDetailsWindow, setFirmDetailsWindow] = useState(null);
   const [transactionWindows, setTransactionWindows] = useState([]);
   const [activeTransactionWindow, setActiveTransactionWindow] = useState(null);
   const [transactionPage, setTransactionPage] = useState(0);
-  const [newsItems, setNewsItems] = useState([]);
-  const [activeNewsIndex, setActiveNewsIndex] = useState(0);
-  const [newsLoading, setNewsLoading] = useState(true);
-  const [newsError, setNewsError] = useState("");
+  const [accountSummary, setAccountSummary] = useState({
+    counts: { customers: 0, suppliers: 0 },
+    recentAccounts: [],
+  });
+  const [accountSummaryLoading, setAccountSummaryLoading] = useState(true);
+  const [accountSummaryError, setAccountSummaryError] = useState("");
   const [isSettingsMenuOpen, setIsSettingsMenuOpen] = useState(false);
   const [activeSetting, setActiveSetting] = useState("");
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
@@ -447,58 +426,121 @@ export default function Home() {
     setActiveView("dashboard");
   };
 
+  const openAccountReport = (type) => {
+    transactionZIndex.current += 1;
+    setReportWindows((currentWindows) => {
+      const current = currentWindows[type];
+      if (current) {
+        return {
+          ...currentWindows,
+          [type]: { ...current, minimized: false, zIndex: transactionZIndex.current },
+        };
+      }
+
+      const width = Math.min(1280, Math.max(360, window.innerWidth * 0.9), window.innerWidth - 32);
+      const height = Math.min(820, Math.max(360, window.innerHeight - 150), window.innerHeight - 120);
+      return {
+        ...currentWindows,
+        [type]: {
+          minimized: false,
+          maximized: false,
+          left: Math.max(16, (window.innerWidth - width) / 2),
+          top: Math.max(72, Math.min(110, window.innerHeight - height - 16)),
+          width,
+          height,
+          zIndex: transactionZIndex.current,
+        },
+      };
+    });
+    setActiveView(`account-report:${type}`);
+  };
+
+  const minimizeAccountReport = (type) => {
+    setReportWindows((current) => ({
+      ...current,
+      [type]: { ...current[type], minimized: true },
+    }));
+    setActiveView("dashboard");
+  };
+
+  const toggleAccountReportMaximized = (type) => {
+    transactionZIndex.current += 1;
+    setReportWindows((current) => ({
+      ...current,
+      [type]: {
+        ...current[type],
+        maximized: !current[type].maximized,
+        zIndex: transactionZIndex.current,
+      },
+    }));
+    setActiveView(`account-report:${type}`);
+  };
+
+  const activateAccountReport = (type) => {
+    transactionZIndex.current += 1;
+    setReportWindows((current) => ({
+      ...current,
+      [type]: {
+        ...current[type],
+        minimized: false,
+        zIndex: transactionZIndex.current,
+      },
+    }));
+    setActiveView(`account-report:${type}`);
+  };
+
+  const closeAccountReport = (type) => {
+    setReportWindows((current) => {
+      const remainingWindows = { ...current };
+      delete remainingWindows[type];
+      return remainingWindows;
+    });
+    setActiveView("dashboard");
+  };
+
   useEffect(() => {
     const lastPage = Math.max(0, Math.ceil(transactionWindows.length / transactionPageSize) - 1);
     setTransactionPage((page) => Math.min(page, lastPage));
   }, [transactionWindows.length]);
 
-  useEffect(() => {
-    let isMounted = true;
-    const loadNews = async () => {
-      try {
-        const response = await fetch(apiUrl("/api/news"));
-        const contentType = response.headers.get("content-type") || "";
-        if (!contentType.toLowerCase().includes("application/json")) {
-          throw new Error(
-            `News API returned a non-JSON response (HTTP ${response.status}). Restart the backend so its /api/news route is available.`,
-          );
-        }
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.message || "Unable to load today's news.");
-        }
-        if (!Array.isArray(data.news)) {
-          throw new Error("The news service returned an invalid response.");
-        }
-        if (isMounted) {
-          setNewsItems(data.news);
-          setActiveNewsIndex(0);
-          setNewsError("");
-        }
-      } catch (loadError) {
-        if (isMounted) {
-          setNewsError(loadError.message || "Unable to load today's news.");
-        }
-      } finally {
-        if (isMounted) setNewsLoading(false);
+  const loadAccountSummary = useCallback(async () => {
+    setAccountSummaryLoading(true);
+    setAccountSummaryError("");
+    try {
+      const response = await fetch(apiUrl("/api/accounts/summary"));
+      const contentType = response.headers.get("content-type") || "";
+      if (!contentType.toLowerCase().includes("application/json")) {
+        throw new Error(`Account summary API returned a non-JSON response (HTTP ${response.status}).`);
       }
-    };
-
-    loadNews();
-    const refreshInterval = window.setInterval(loadNews, 10 * 60 * 1000);
-    return () => {
-      isMounted = false;
-      window.clearInterval(refreshInterval);
-    };
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.message || "Unable to load customer/supplier summary.");
+      }
+      if (
+        !data.counts ||
+        !Number.isFinite(Number(data.counts.customers)) ||
+        !Number.isFinite(Number(data.counts.suppliers)) ||
+        !Array.isArray(data.recentAccounts)
+      ) {
+        throw new Error("The account summary API returned invalid data.");
+      }
+      setAccountSummary({
+        counts: {
+          customers: Number(data.counts.customers),
+          suppliers: Number(data.counts.suppliers),
+        },
+        recentAccounts: data.recentAccounts,
+      });
+    } catch (loadError) {
+      setAccountSummaryError(loadError.message || "Unable to load customer/supplier summary.");
+    } finally {
+      setAccountSummaryLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    if (newsItems.length < 2) return undefined;
-    const slideInterval = window.setInterval(() => {
-      setActiveNewsIndex((index) => (index + 1) % newsItems.length);
-    }, 7000);
-    return () => window.clearInterval(slideInterval);
-  }, [newsItems.length]);
+    loadAccountSummary();
+  }, [loadAccountSummary]);
 
   useEffect(() => {
     Object.entries(localSettings).forEach(([setting, value]) => {
@@ -790,6 +832,10 @@ export default function Home() {
       openTransactionWindow(transactionViews[label]);
     } else if (label === "Local Settings") {
       setActiveView("local-settings");
+    } else if (label === "Customer Report") {
+      openAccountReport("customer");
+    } else if (label === "Supplier Report") {
+      openAccountReport("supplier");
     }
     closeMenus();
   };
@@ -1215,83 +1261,48 @@ export default function Home() {
         </article>
       </section>
 
-      <section className="activity-panel news-panel" aria-label="Today's news">
-        <div className="panel-heading">
+      <section className="activity-panel accounts-panel" aria-label="Customer and supplier summary">
+        <div className="panel-heading accounts-panel-heading">
           <div>
-            <h2>Today&apos;s news</h2>
-            <p>Latest headlines from India and Hyderabad</p>
+            <h2>Recently added customers / suppliers</h2>
+            <p>Latest 5 accounts, newest first</p>
           </div>
-          <span className="news-date">{new Date().toLocaleDateString("en-IN", { dateStyle: "medium" })}</span>
+          <div className="account-summary-counts" aria-label="Account totals">
+            <span><strong>{accountSummary.counts.customers}</strong> Customers</span>
+            <span><strong>{accountSummary.counts.suppliers}</strong> Suppliers</span>
+          </div>
         </div>
-        {newsLoading && newsItems.length === 0 ? (
-          <p className="news-status" role="status">Loading today&apos;s headlines...</p>
-        ) : newsError && newsItems.length === 0 ? (
-          <p className="news-status news-error" role="alert">{newsError}</p>
-        ) : newsItems.length > 0 ? (
-          <article
-            className="news-slide"
-            key={newsItems[activeNewsIndex].link}
-            aria-live="polite"
-          >
-            <img
-              className="news-slide-background"
-              src={getNewsBackground(
-                newsItems[activeNewsIndex].title,
-                newsItems[activeNewsIndex].region,
-              )}
-              alt=""
-              aria-hidden="true"
-              onError={(event) => { event.currentTarget.hidden = true; }}
-            />
-            <div className="news-slide-meta">
-              <span className="news-region">{newsItems[activeNewsIndex].region}</span>
-              <span className="news-slide-kicker">TOP STORY</span>
-            </div>
-            <a
-              className="news-headline"
-              href={newsItems[activeNewsIndex].link}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {newsItems[activeNewsIndex].title}
-            </a>
-            <div className="news-slide-footer">
-              <time dateTime={newsItems[activeNewsIndex].publishedAt}>
-                {newsItems[activeNewsIndex].publishedAt
-                  ? new Date(newsItems[activeNewsIndex].publishedAt).toLocaleString("en-IN", {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  })
-                  : ""}
-              </time>
-              <div className="news-controls">
-                <button
-                  className="news-control"
-                  type="button"
-                  aria-label="Previous headline"
-                  onClick={() => setActiveNewsIndex((index) => (
-                    (index - 1 + newsItems.length) % newsItems.length
-                  ))}
-                >
-                  ‹
-                </button>
-                <span>{activeNewsIndex + 1} / {newsItems.length}</span>
-                <button
-                  className="news-control"
-                  type="button"
-                  aria-label="Next headline"
-                  onClick={() => setActiveNewsIndex((index) => (index + 1) % newsItems.length)}
-                >
-                  ›
-                </button>
-              </div>
-            </div>
-            <div className="news-slide-progress" aria-hidden="true">
-              <span style={{ width: `${((activeNewsIndex + 1) / newsItems.length) * 100}%` }} />
-            </div>
-          </article>
+        {accountSummaryLoading ? (
+          <p className="account-summary-status" role="status">Loading customer and supplier accounts...</p>
+        ) : accountSummaryError ? (
+          <p className="account-summary-status account-summary-error" role="alert">{accountSummaryError}</p>
+        ) : accountSummary.recentAccounts.length > 0 ? (
+          <div className="account-summary-table-wrap">
+            <table className="account-summary-table">
+              <thead>
+                <tr>
+                  <th scope="col">Type</th>
+                  <th scope="col">Name</th>
+                  <th scope="col">Location</th>
+                  <th scope="col">Phone</th>
+                </tr>
+              </thead>
+              <tbody>
+                {accountSummary.recentAccounts.map((recentAccount) => (
+                  <tr key={recentAccount.id}>
+                    <td>{recentAccount.showin === "both"
+                      ? "Customer / Supplier"
+                      : recentAccount.showin === "supplier" ? "Supplier" : "Customer"}</td>
+                    <td>{recentAccount.name}</td>
+                    <td>{[recentAccount.area, recentAccount.city, recentAccount.state].filter(Boolean).join(", ") || "—"}</td>
+                    <td>{[recentAccount.phone, recentAccount.cell].filter(Boolean).join(" / ") || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : (
-          <p className="news-status">No headlines are available right now.</p>
+          <p className="account-summary-status">No customers or suppliers have been added yet.</p>
         )}
       </section>
       </>
@@ -1307,6 +1318,7 @@ export default function Home() {
           onClose={closeAccountWindow}
           onFocus={activateAccountWindow}
           onMove={(left, top) => setAccountWindow((current) => current && ({ ...current, left, top }))}
+          onAccountsChanged={loadAccountSummary}
         />
       )}
       {itemsWindow && (
@@ -1337,6 +1349,24 @@ export default function Home() {
           onMove={(left, top) => setMasterWindows((current) => ({
             ...current,
             [masterName]: { ...current[masterName], left, top },
+          }))}
+        />
+      ))}
+      {Object.entries(reportWindows).map(([reportType, reportWindow]) => (
+        <AccountReport
+          key={reportType}
+          type={reportType}
+          minimized={reportWindow.minimized}
+          maximized={reportWindow.maximized}
+          isWorkspaceActive={activeView === `account-report:${reportType}`}
+          geometry={reportWindow}
+          onMinimize={() => minimizeAccountReport(reportType)}
+          onMaximize={() => toggleAccountReportMaximized(reportType)}
+          onClose={() => closeAccountReport(reportType)}
+          onFocus={() => activateAccountReport(reportType)}
+          onMove={(left, top) => setReportWindows((current) => ({
+            ...current,
+            [reportType]: { ...current[reportType], left, top },
           }))}
         />
       ))}
@@ -1371,7 +1401,7 @@ export default function Home() {
           onResize={(width, height) => updateTransactionWindow(window.id, { width, height })}
         />
       ))}
-      {(itemsWindow?.minimized || Object.values(masterWindows).some((window) => window.minimized) || accountWindow?.minimized || firmDetailsWindow?.minimized || transactionWindows.some((window) => window.minimized)) && (
+      {(itemsWindow?.minimized || Object.values(masterWindows).some((window) => window.minimized) || Object.values(reportWindows).some((window) => window.minimized) || accountWindow?.minimized || firmDetailsWindow?.minimized || transactionWindows.some((window) => window.minimized)) && (
         <div className="transaction-dock print:hidden" aria-label="Minimized transaction screens">
           {itemsWindow?.minimized && (
             <button type="button" onClick={activateItemsWindow}>
@@ -1381,6 +1411,11 @@ export default function Home() {
           {Object.entries(masterWindows).filter(([, masterWindow]) => masterWindow.minimized).map(([masterName]) => (
             <button type="button" key={masterName} onClick={() => activateMasterWindow(masterName)}>
               Restore {masterName}
+            </button>
+          ))}
+          {Object.entries(reportWindows).filter(([, reportWindow]) => reportWindow.minimized).map(([reportType]) => (
+            <button type="button" key={reportType} onClick={() => activateAccountReport(reportType)}>
+              Restore {reportType === "supplier" ? "Supplier" : "Customer"} Report
             </button>
           ))}
           {firmDetailsWindow?.minimized && (

@@ -6,21 +6,33 @@ const API_URL = apiUrl("/api/items");
 const emptyItem = {
   code: "",
   name: "",
-  active: true,
+  shortName: "",
+  boxPack: "",
+  casePack: "",
   packing: "",
   units: "",
+  schedule: "",
+  rackNo: "",
   company: "",
-  hsnCode: "",
   drugForm: "",
+  hsnCode: "",
+  category: "",
+  active: true,
 };
 const fields = [
   { name: "code", label: "Code", required: true, maxLength: 50 },
   { name: "name", label: "Name", required: true, maxLength: 255 },
+  { name: "shortName", label: "Short Name", maxLength: 255 },
+  { name: "boxPack", label: "Box Pack", maxLength: 50 },
+  { name: "casePack", label: "Case Pack", maxLength: 50 },
   { name: "packing", label: "Packing", maxLength: 100 },
   { name: "units", label: "Units", maxLength: 50 },
+  { name: "schedule", label: "Schedule", maxLength: 50 },
+  { name: "rackNo", label: "Rack No.", maxLength: 50 },
   { name: "company", label: "Company", maxLength: 150 },
-  { name: "hsnCode", label: "HSN Code", maxLength: 50 },
   { name: "drugForm", label: "Drug Form", maxLength: 100 },
+  { name: "hsnCode", label: "HSN Code", maxLength: 50 },
+  { name: "category", label: "Category", maxLength: 100 },
 ];
 const card = "rounded-[11px] border border-[#e9efec] bg-white p-[22px] shadow-[0_2px_6px_rgba(27,49,39,0.03)] dark:border-[#2a3931] dark:bg-[#1a241f] max-[520px]:p-[15px]";
 const input = "h-[38px] w-full min-w-0 rounded-md border border-[#dfe7e2] bg-white px-[10px] text-[13px] text-[#27372f] outline-none focus:border-[#3a9a70] focus:ring-[3px] focus:ring-[#3a9a70]/[0.12] read-only:bg-[#f7f9f8] read-only:text-[#69766f] dark:border-[#38483f] dark:bg-[#1a241f] dark:text-[#d3ded7] dark:read-only:bg-[#222f28]";
@@ -311,11 +323,17 @@ export default function Items({
                 <tr>
                   <th className={tableHeader} scope="col">Code</th>
                   <th className={tableHeader} scope="col">Name</th>
+                  <th className={tableHeader} scope="col">Short Name</th>
+                  <th className={tableHeader} scope="col">Box Pack</th>
+                  <th className={tableHeader} scope="col">Case Pack</th>
                   <th className={tableHeader} scope="col">Packing</th>
                   <th className={tableHeader} scope="col">Units</th>
+                  <th className={tableHeader} scope="col">Schedule</th>
+                  <th className={tableHeader} scope="col">Rack No.</th>
                   <th className={tableHeader} scope="col">Company</th>
-                  <th className={tableHeader} scope="col">HSN Code</th>
                   <th className={tableHeader} scope="col">Drug Form</th>
+                  <th className={tableHeader} scope="col">HSN Code</th>
+                  <th className={tableHeader} scope="col">Category</th>
                   <th className={tableHeader} scope="col">Active</th>
                 </tr>
               </thead>
@@ -334,17 +352,23 @@ export default function Items({
                   >
                     <td className={tableCell}>{row.code}</td>
                     <td className={tableCell}>{row.name}</td>
+                    <td className={tableCell}>{row.shortName}</td>
+                    <td className={tableCell}>{row.boxPack}</td>
+                    <td className={tableCell}>{row.casePack}</td>
                     <td className={tableCell}>{row.packing}</td>
                     <td className={tableCell}>{row.units}</td>
+                    <td className={tableCell}>{row.schedule}</td>
+                    <td className={tableCell}>{row.rackNo}</td>
                     <td className={tableCell}>{row.company}</td>
-                    <td className={tableCell}>{row.hsnCode}</td>
                     <td className={tableCell}>{row.drugForm}</td>
+                    <td className={tableCell}>{row.hsnCode}</td>
+                    <td className={tableCell}>{row.category}</td>
                     <td className={tableCell}>{row.active ? "Yes" : "No"}</td>
                   </tr>
                 ))}
                 {!loading && items.length === 0 && (
                   <tr>
-                    <td className="border-b border-[#edf1ef] p-6 text-center text-[#87928c] dark:border-[#2a3931]" colSpan="8">No items to display.</td>
+                    <td className="border-b border-[#edf1ef] p-6 text-center text-[#87928c] dark:border-[#2a3931]" colSpan="14">No items to display.</td>
                   </tr>
                 )}
               </tbody>
@@ -370,7 +394,9 @@ export default function Items({
               >
                 <span className="break-words font-semibold text-[#1d704f] dark:text-[#8bd1ac]">{row.code} · {row.name}</span>
                 <span className="break-words text-xs text-[#536159] dark:text-[#b2c0b7]">
-                  {[row.packing, row.units, row.company, row.hsnCode, row.drugForm, row.active ? "Active" : "Inactive"].filter(Boolean).join(" · ")}
+                  {[row.shortName, row.boxPack, row.casePack, row.packing, row.units,
+                    row.schedule, row.rackNo, row.company, row.drugForm, row.hsnCode,
+                    row.category, row.active ? "Active" : "Inactive"].filter(Boolean).join(" · ")}
                 </span>
               </button>
             ))}

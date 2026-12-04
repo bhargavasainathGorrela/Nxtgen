@@ -13,4 +13,8 @@ INSERT INTO users (username, password_hash)
 VALUES ('admin', crypt('admin123', gen_salt('bf')));
 ```
 
+Customer and supplier accounts receive a database-generated unique ID when created; the existing account Code remains user-entered and unique.
+
+`GET /api/accounts/report?type=customer` and `GET /api/accounts/report?type=supplier` return all matching account master records. The report date range is displayed for reference only because accounts do not store a creation date.
+
 The existing app has no user-registration flow. This setup does not migrate business data from the previous SQL Server database. If the `users` table has the old `password` column, startup hashes existing passwords and clears the plaintext values.

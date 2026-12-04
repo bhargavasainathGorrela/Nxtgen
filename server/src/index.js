@@ -41,6 +41,7 @@ async function initializeDatabase() {
     $migration$;
     ALTER TABLE users ALTER COLUMN password_hash SET NOT NULL;
     CREATE TABLE IF NOT EXISTS accounts (
+      id SERIAL,
       code VARCHAR(100) PRIMARY KEY,
       name VARCHAR(255) NOT NULL,
       doorno VARCHAR(255),
@@ -55,8 +56,21 @@ async function initializeDatabase() {
       active BOOLEAN NOT NULL DEFAULT TRUE,
       showin INTEGER NOT NULL
     );
+    ALTER TABLE accounts ADD COLUMN IF NOT EXISTS id SERIAL;
     ALTER TABLE accounts ADD COLUMN IF NOT EXISTS state VARCHAR(100);
     ALTER TABLE accounts ADD COLUMN IF NOT EXISTS gstin VARCHAR(15);
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_accounts_id ON accounts(id);
+    CREATE SEQUENCE IF NOT EXISTS account_code_seq;
+    SELECT setval(
+      'account_code_seq',
+      GREATEST(
+        COALESCE((SELECT MAX(code::bigint) FROM accounts WHERE code ~ '^[0-9]{1,10}$'), 0),
+        (SELECT last_value FROM account_code_seq),
+        1
+      ),
+      (SELECT is_called FROM account_code_seq) OR
+        COALESCE((SELECT MAX(code::bigint) FROM accounts WHERE code ~ '^[0-9]{1,10}$'), 0) > 0
+    );
     CREATE TABLE IF NOT EXISTS items (
       code VARCHAR(50) PRIMARY KEY,
       name VARCHAR(255) NOT NULL,
@@ -65,9 +79,21 @@ async function initializeDatabase() {
       units VARCHAR(50),
       company VARCHAR(150),
       hsncode VARCHAR(50),
-      drugform VARCHAR(100)
+      drugform VARCHAR(100),
+      shortname VARCHAR(255),
+      boxpack VARCHAR(50),
+      casepack VARCHAR(50),
+      schedule VARCHAR(50),
+      rackno VARCHAR(50),
+      category VARCHAR(100)
     );
     ALTER TABLE items ALTER COLUMN name TYPE VARCHAR(255);
+    ALTER TABLE items ADD COLUMN IF NOT EXISTS shortname VARCHAR(255);
+    ALTER TABLE items ADD COLUMN IF NOT EXISTS boxpack VARCHAR(50);
+    ALTER TABLE items ADD COLUMN IF NOT EXISTS casepack VARCHAR(50);
+    ALTER TABLE items ADD COLUMN IF NOT EXISTS schedule VARCHAR(50);
+    ALTER TABLE items ADD COLUMN IF NOT EXISTS rackno VARCHAR(50);
+    ALTER TABLE items ADD COLUMN IF NOT EXISTS category VARCHAR(100);
     CREATE TABLE IF NOT EXISTS stocktransactions (
       id SERIAL PRIMARY KEY,
       transactiontype VARCHAR(20) NOT NULL,
@@ -206,11 +232,31 @@ function getAccountValues(body = {}, allowLegacyCode = false) {
   };
 }
 
+app.get('/api/accounts/next-code', async (req, res) => {
+  try {
+    while (true) {
+      const nextResult = await pool.query("SELECT nextval('account_code_seq') AS code");
+      const code = String(nextResult.rows[0].code);
+      if (!/^\d{1,10}$/.test(code)) {
+        return res.status(409).json({ message: 'No account codes are available.' });
+      }
+      const existing = await pool.query(
+        'SELECT 1 FROM accounts WHERE code = $1 LIMIT 1',
+        [code]
+      );
+      if (existing.rowCount === 0) return res.json({ code });
+    }
+  } catch (err) {
+    console.error('Unable to generate a customer/supplier code:', err);
+    res.status(500).json({ message: 'Unable to generate a customer/supplier code.' });
+  }
+});
+
 app.get('/api/accounts', async (req, res) => {
   try {
     const search = String(req.query.search || '').trim();
     const result = await pool.query(`
-      SELECT code, name, doorno, street, area, city, state, gstin, phone, cell, mailid, active, showin
+      SELECT id, code, name, doorno, street, area, city, state, gstin, phone, cell, mailid, active, showin
       FROM accounts
       WHERE showin IN (1, 2, 3)
         AND (
@@ -230,6 +276,66 @@ app.get('/api/accounts', async (req, res) => {
   }
 });
 
+app.get('/api/accounts/summary', async (req, res) => {
+  try {
+    const [countsResult, recentAccountsResult] = await Promise.all([
+      pool.query(`
+        SELECT
+          COUNT(*) FILTER (WHERE showin IN (1, 3)) AS customers,
+          COUNT(*) FILTER (WHERE showin IN (2, 3)) AS suppliers
+        FROM accounts
+      `),
+      pool.query(`
+        SELECT id, code, name, area, city, state, phone, cell, showin
+        FROM accounts
+        ORDER BY id DESC
+        LIMIT 5
+      `)
+    ]);
+    const counts = countsResult.rows[0];
+    res.json({
+      counts: {
+        customers: Number(counts.customers),
+        suppliers: Number(counts.suppliers)
+      },
+      recentAccounts: recentAccountsResult.rows.map(row => ({
+        ...row,
+        showin: showinFromInt(row.showin)
+      }))
+    });
+  } catch (err) {
+    console.error('Unable to load the customer/supplier dashboard summary:', err);
+    res.status(500).json({ message: 'Unable to load the customer/supplier dashboard summary.' });
+  }
+});
+
+app.get('/api/accounts/report', async (req, res) => {
+  const type = String(req.query.type || '');
+  if (!['customer', 'supplier'].includes(type)) {
+    return res.status(400).json({ message: 'A valid account report type is required.' });
+  }
+
+  const showinValues = type === 'customer' ? [1, 3] : [2, 3];
+  try {
+    const result = await pool.query(`
+      SELECT id, code, name, doorno, street, area, city, state, gstin,
+        phone, cell, mailid, active, showin
+      FROM accounts
+      WHERE showin = ANY($1::INTEGER[])
+      ORDER BY name, code
+    `, [showinValues]);
+    res.json({
+      accounts: result.rows.map(row => ({
+        ...row,
+        showin: showinFromInt(row.showin)
+      }))
+    });
+  } catch (err) {
+    console.error('Unable to load the customer/supplier report:', err);
+    res.status(500).json({ message: 'Unable to load the customer/supplier report.' });
+  }
+});
+
 app.post('/api/accounts', async (req, res) => {
   const parsed = getAccountValues(req.body);
   if (parsed.error) return res.status(400).json({ message: parsed.error });
@@ -238,7 +344,7 @@ app.post('/api/accounts', async (req, res) => {
     const result = await pool.query(`
       INSERT INTO accounts (code, name, doorno, street, area, city, state, gstin, phone, cell, mailid, active, showin)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-      RETURNING code, name, doorno, street, area, city, state, gstin, phone, cell, mailid, active, showin
+      RETURNING id, code, name, doorno, street, area, city, state, gstin, phone, cell, mailid, active, showin
     `, [code, name, doorno, street, area, city, state, gstin, phone, cell, mailid, active, showin]);
     const row = result.rows[0];
     res.status(201).json({
@@ -264,7 +370,7 @@ app.put('/api/accounts/:code', async (req, res) => {
           state = $7, gstin = $8, phone = $9, cell = $10, mailid = $11,
           active = $12, showin = $13
       WHERE code = $1
-      RETURNING code, name, doorno, street, area, city, state, gstin, phone, cell, mailid, active, showin
+      RETURNING id, code, name, doorno, street, area, city, state, gstin, phone, cell, mailid, active, showin
     `, [code, name, doorno, street, area, city, state, gstin, phone, cell, mailid, active, showin]);
     if (result.rows.length === 0) {
       return res.status(404).json({ message: 'Customer/supplier account not found.' });
@@ -293,7 +399,10 @@ app.delete('/api/accounts/:code', async (req, res) => {
 });
 
 function getItemValues(body = {}) {
-  const { code, name, active, packing, units, company, hsnCode, drugForm } =
+  const {
+    code, name, active, shortName, boxPack, casePack, packing, units,
+    schedule, rackNo, company, drugForm, hsnCode, category
+  } =
     body && typeof body === 'object' ? body : {};
   if (!String(code || '').trim() || !String(name || '').trim()) {
     return { error: 'Code and name are required.' };
@@ -303,13 +412,23 @@ function getItemValues(body = {}) {
     code: String(code).trim(),
     name: String(name).trim(),
     active: active === undefined ? true : active,
+    shortName: shortName,
+    boxPack: boxPack,
+    casePack: casePack,
     packing: packing,
     units: units,
+    schedule: schedule,
+    rackNo: rackNo,
     company: company,
     hsnCode: hsnCode,
-    drugForm: drugForm
+    drugForm: drugForm,
+    category: category
   };
-  const limits = { code: 50, name: 255, packing: 100, units: 50, company: 150, hsnCode: 50, drugForm: 100 };
+  const limits = {
+    code: 50, name: 255, shortName: 255, boxPack: 50, casePack: 50,
+    packing: 100, units: 50, schedule: 50, rackNo: 50, company: 150,
+    drugForm: 100, hsnCode: 50, category: 100
+  };
   for (const [field, limit] of Object.entries(limits)) {
     if (values[field] !== undefined && values[field] !== null) {
       values[field] = String(values[field]).trim();
@@ -345,8 +464,10 @@ app.get('/api/items/next-code', async (req, res) => {
 app.get('/api/items', async (req, res) => {
   try {
     const result = await pool.query(`
-      SELECT code, name, active, packing, units, company,
-        hsncode AS "hsnCode", drugform AS "drugForm"
+      SELECT code, name, active, shortname AS "shortName",
+        boxpack AS "boxPack", casepack AS "casePack", packing, units,
+        schedule, rackno AS "rackNo", company, drugform AS "drugForm",
+        hsncode AS "hsnCode", category
       FROM items
       WHERE code ILIKE $1 OR name ILIKE $1
       ORDER BY name, code
@@ -363,13 +484,21 @@ app.post('/api/items', async (req, res) => {
   const parsed = getItemValues(req.body);
   if (parsed.error) return res.status(400).json({ message: parsed.error });
   try {
-    const { code, name, active, packing, units, company, hsnCode, drugForm } = parsed.values;
+    const {
+      code, name, active, shortName, boxPack, casePack, packing, units,
+      schedule, rackNo, company, drugForm, hsnCode, category
+    } = parsed.values;
     const result = await pool.query(`
-      INSERT INTO items (code, name, active, packing, units, company, hsncode, drugform)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-      RETURNING code, name, active, packing, units, company,
-        hsncode AS "hsnCode", drugform AS "drugForm"
-    `, [code, name, active, packing, units, company, hsnCode, drugForm]);
+      INSERT INTO items
+        (code, name, active, shortname, boxpack, casepack, packing, units,
+         schedule, rackno, company, drugform, hsncode, category)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+      RETURNING code, name, active, shortname AS "shortName",
+        boxpack AS "boxPack", casepack AS "casePack", packing, units,
+        schedule, rackno AS "rackNo", company, drugform AS "drugForm",
+        hsncode AS "hsnCode", category
+    `, [code, name, active, shortName, boxPack, casePack, packing, units,
+      schedule, rackNo, company, drugForm, hsnCode, category]);
     res.status(201).json({ item: result.rows[0] });
   } catch (err) {
     console.error('Unable to add item:', err);
@@ -384,15 +513,22 @@ app.put('/api/items/:code', async (req, res) => {
   const parsed = getItemValues({ ...req.body, code: req.params.code });
   if (parsed.error) return res.status(400).json({ message: parsed.error });
   try {
-    const { code, name, active, packing, units, company, hsnCode, drugForm } = parsed.values;
+    const {
+      code, name, active, shortName, boxPack, casePack, packing, units,
+      schedule, rackNo, company, drugForm, hsnCode, category
+    } = parsed.values;
     const result = await pool.query(`
       UPDATE items
-      SET name = $2, active = $3, packing = $4, units = $5,
-          company = $6, hsncode = $7, drugform = $8
+      SET name = $2, active = $3, shortname = $4, boxpack = $5, casepack = $6,
+          packing = $7, units = $8, schedule = $9, rackno = $10, company = $11,
+          drugform = $12, hsncode = $13, category = $14
       WHERE code = $1
-      RETURNING code, name, active, packing, units, company,
-        hsncode AS "hsnCode", drugform AS "drugForm"
-    `, [code, name, active, packing, units, company, hsnCode, drugForm]);
+      RETURNING code, name, active, shortname AS "shortName",
+        boxpack AS "boxPack", casepack AS "casePack", packing, units,
+        schedule, rackno AS "rackNo", company, drugform AS "drugForm",
+        hsncode AS "hsnCode", category
+    `, [code, name, active, shortName, boxPack, casePack, packing, units,
+      schedule, rackNo, company, drugForm, hsnCode, category]);
     if (result.rows.length === 0) {
       return res.status(404).json({ message: 'Item not found.' });
     }
