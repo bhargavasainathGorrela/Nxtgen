@@ -490,6 +490,43 @@
   grid-template-columns: 52px 88px;
 }
 
+.transaction-window .transaction-account-grid.transaction-sale-account-grid .transaction-purchase-compact-totals .transaction-inline-field {
+  width: max-content;
+  max-width: 100%;
+  grid-template-columns: 52px 88px;
+  column-gap: 0;
+}
+
+.transaction-window .transaction-account-grid.transaction-sale-account-grid .transaction-purchase-compact-totals .transaction-inline-field input {
+  width: 88px;
+  max-width: 88px;
+}
+
+.transaction-window .transaction-purchase-card {
+  position: relative;
+}
+
+.transaction-window .transaction-purchase-toolbar {
+  display: flex;
+  width: min(100%, 180px);
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 0 auto;
+}
+
+.transaction-window .transaction-purchase-toolbar button {
+  width: 100%;
+  justify-content: center;
+}
+
+.transaction-window .transaction-purchase-import-help {
+  margin: 3px 0 0;
+  color: #78857f;
+  font-size: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .transaction-window .transaction-account-grid.transaction-sale-account-grid .transaction-sale-compact-date {
   width: max-content;
   max-width: 100%;
@@ -706,6 +743,18 @@
       min-height: 0;
       overflow: hidden;
       padding: 9px;
+    }
+
+    .transaction-window .transaction-purchase-card {
+      padding-right: 120px;
+    }
+
+    .transaction-window .transaction-purchase-toolbar {
+      position: absolute;
+      top: 9px;
+      right: 9px;
+      width: 100px;
+      margin: 0;
     }
 
     .transaction-window .transaction-search-form {
@@ -2129,6 +2178,73 @@
   color: #a8403a;
 }
 
+.account-report-window-actions .account-report-settings-button {
+  color: #536159;
+  font-size: 17px;
+}
+
+.account-report-sql-editor {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 18px;
+  border: 1px solid #e9efec;
+  border-radius: 11px;
+  background: #fff;
+  box-shadow: 0 2px 6px rgb(27 49 39 / 3%);
+}
+
+.account-report-sql-editor > label {
+  color: #536159;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.account-report-sql-editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 180px;
+  resize: vertical;
+  padding: 12px;
+  border: 1px solid #dfe7e2;
+  border-radius: 6px;
+  background: #f8faf9;
+  color: #27372f;
+  font: 12px/1.5 Consolas, "Courier New", monospace;
+}
+
+.account-report-sql-editor > p {
+  margin: 0;
+  color: #78857f;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.account-report-sql-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.account-report-sql-actions button {
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid #dfe7e2;
+  border-radius: 6px;
+  background: #fff;
+  color: #536159;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.account-report-sql-actions .account-report-sql-save {
+  border-color: #23815c;
+  background: #23815c;
+  color: #fff;
+}
+
 .account-report-screen {
   display: flex;
   min-height: 0;
@@ -2282,9 +2398,36 @@
 }
 
 .home-page[data-theme="dark"] .account-report-controls,
-.home-page[data-theme="dark"] .account-report-results {
+.home-page[data-theme="dark"] .account-report-results,
+.home-page[data-theme="dark"] .account-report-sql-editor {
   border-color: #2a3931;
   background: #1a241f;
+}
+
+.home-page[data-theme="dark"] .account-report-sql-editor > label {
+  color: #b2c0b7;
+}
+
+.home-page[data-theme="dark"] .account-report-sql-editor textarea {
+  border-color: #38483f;
+  background: #222f28;
+  color: #d3ded7;
+}
+
+.home-page[data-theme="dark"] .account-report-sql-editor > p {
+  color: #9aa9a0;
+}
+
+.home-page[data-theme="dark"] .account-report-sql-actions button {
+  border-color: #38483f;
+  background: #1a241f;
+  color: #d3ded7;
+}
+
+.home-page[data-theme="dark"] .account-report-sql-actions .account-report-sql-save {
+  border-color: #23815c;
+  background: #23815c;
+  color: #fff;
 }
 
 .home-page[data-theme="dark"] .account-report-controls label,
@@ -2330,6 +2473,14 @@
   }
 
   .account-report-controls button {
+    width: 100%;
+  }
+
+  .account-report-sql-actions {
+    flex-direction: column-reverse;
+  }
+
+  .account-report-sql-actions button {
     width: 100%;
   }
 

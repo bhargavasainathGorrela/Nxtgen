@@ -4,6 +4,34 @@ import useWindowDrag from "../hooks/useWindowDrag";
 
 const API_URL = apiUrl("/api/accounts/report");
 
+function getDefaultSql(type) {
+  const showinValues = type === "supplier" ? "2, 3" : "1, 3";
+  return `SELECT id, code, name, doorno, street, area, city, state, gstin, phone, cell, mailid, active, showin
+FROM accounts
+WHERE showin IN (${showinValues})
+ORDER BY name, code`;
+}
+
+function getColumnLabel(column) {
+  const labels = {
+    id: "ID",
+    code: "Code",
+    name: "Name",
+    doorno: "Door No.",
+    gstin: "GSTIN",
+    mailid: "Mail ID",
+    showin: "Show In",
+  };
+  return labels[column] || column.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ");
+}
+
+function getCellValue(value, column) {
+  if (value === null || value === undefined || value === "") return "—";
+  if (column === "active" && typeof value === "boolean") return value ? "Yes" : "No";
+  if (column === "showin" && value === "both") return "Customer / Supplier";
+  return String(value);
+}
+
 function getLocalDateString(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -50,13 +78,41 @@ export default function AccountReport({
 }) {
   const isSupplier = type === "supplier";
   const title = isSupplier ? "Supplier Report" : "Customer Report";
+  const defaultSql = getDefaultSql(type);
+  const sqlStorageKey = `account-report-sql-${type}`;
   const dragHandlers = useWindowDrag({ geometry, maximized, onFocus, onMove });
   const [dateRange, setDateRange] = useState(getInitialDateRange);
   const [accounts, setAccounts] = useState([]);
+  const [sqlQuery, setSqlQuery] = useState(() => localStorage.getItem(sqlStorageKey) || defaultSql);
+  const [editorQuery, setEditorQuery] = useState(sqlQuery);
+  const [isSqlEditorOpen, setIsSqlEditorOpen] = useState(false);
   const [reportedRange, setReportedRange] = useState(null);
   const [hasRun, setHasRun] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  const openSqlEditor = () => {
+    setEditorQuery(sqlQuery);
+    setIsSqlEditorOpen(true);
+    setError("");
+  };
+
+  const saveSqlQuery = () => {
+    if (!editorQuery.trim()) {
+      setError("Enter a SQL query before saving.");
+      return;
+    }
+    try {
+      localStorage.setItem(sqlStorageKey, editorQuery.trim());
+      setSqlQuery(editorQuery.trim());
+      setIsSqlEditorOpen(false);
+      setError("");
+    } catch (storageError) {
+      setError(storageError.message || "Unable to save the report SQL.");
+    }
+  };
+
+  const restoreDefaultSql = () => setEditorQuery(defaultSql);
 
   const runReport = async (event) => {
     event.preventDefault();
@@ -68,7 +124,11 @@ export default function AccountReport({
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`${API_URL}?type=${type}`);
+      const response = await fetch(`${API_URL}?type=${type}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: sqlQuery }),
+      });
       const reportAccounts = await readReportResponse(response);
       setAccounts(reportAccounts);
       setReportedRange(dateRange);
@@ -103,6 +163,16 @@ export default function AccountReport({
           <p>Select a date range, then run the report to display all {isSupplier ? "suppliers" : "customers"}.</p>
         </div>
         <div className="account-report-window-actions print:hidden">
+          <button
+            type="button"
+            className="account-report-settings-button"
+            aria-label="Report SQL settings"
+            aria-expanded={isSqlEditorOpen}
+            title="Customize report SQL"
+            onClick={isSqlEditorOpen ? () => setIsSqlEditorOpen(false) : openSqlEditor}
+          >
+            ⚙
+          </button>
           <button type="button" aria-label="Minimize report" title="Minimize" onClick={onMinimize}>−</button>
           <button
             type="button"
@@ -117,6 +187,27 @@ export default function AccountReport({
       </header>
 
       <div className="account-report-screen">
+        {isSqlEditorOpen && (
+          <section className="account-report-sql-editor" aria-label="Customize report SQL">
+            <label htmlFor={`account-report-sql-${type}`}>SQL query</label>
+            <textarea
+              id={`account-report-sql-${type}`}
+              value={editorQuery}
+              spellCheck="false"
+              onChange={(event) => setEditorQuery(event.target.value)}
+            />
+            <p>
+              Use one SELECT query on <code>accounts</code>. Available columns: id, code, name, doorno, street,
+              area, city, state, gstin, phone, cell, mailid, active, showin. Customer/supplier scope is applied automatically.
+              Save the query, then select Run to refresh.
+            </p>
+            <div className="account-report-sql-actions">
+              <button type="button" onClick={restoreDefaultSql}>Restore default</button>
+              <button type="button" onClick={() => setIsSqlEditorOpen(false)}>Cancel</button>
+              <button type="button" className="account-report-sql-save" onClick={saveSqlQuery}>Save SQL</button>
+            </div>
+          </section>
+        )}
         <form className="account-report-controls" onSubmit={runReport}>
           <label>
             <span>From date</span>
@@ -161,37 +252,17 @@ export default function AccountReport({
                 <table className="account-report-table">
                   <thead>
                     <tr>
-                      <th scope="col">Code</th>
-                      <th scope="col">Name</th>
-                      <th scope="col">Door No.</th>
-                      <th scope="col">Street</th>
-                      <th scope="col">Area</th>
-                      <th scope="col">City</th>
-                      <th scope="col">State</th>
-                      <th scope="col">GSTIN</th>
-                      <th scope="col">Phone</th>
-                      <th scope="col">Cell</th>
-                      <th scope="col">Mail ID</th>
-                      <th scope="col">Active</th>
-                      <th scope="col">Show In</th>
+                      {Object.keys(accounts[0]).map((column) => (
+                        <th key={column} scope="col">{getColumnLabel(column)}</th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {accounts.map((account) => (
-                      <tr key={account.code}>
-                        <td>{account.code}</td>
-                        <td>{account.name}</td>
-                        <td>{account.doorno || "—"}</td>
-                        <td>{account.street || "—"}</td>
-                        <td>{account.area || "—"}</td>
-                        <td>{account.city || "—"}</td>
-                        <td>{account.state || "—"}</td>
-                        <td>{account.gstin || "—"}</td>
-                        <td>{account.phone || "—"}</td>
-                        <td>{account.cell || "—"}</td>
-                        <td>{account.mailid || "—"}</td>
-                        <td>{account.active ? "Yes" : "No"}</td>
-                        <td>{account.showin === "both" ? "Customer / Supplier" : account.showin}</td>
+                    {accounts.map((account, index) => (
+                      <tr key={account.id || account.code || index}>
+                        {Object.entries(account).map(([column, value]) => (
+                          <td key={column}>{getCellValue(value, column)}</td>
+                        ))}
                       </tr>
                     ))}
                   </tbody>

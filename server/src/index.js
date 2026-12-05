@@ -336,6 +336,59 @@ app.get('/api/accounts/report', async (req, res) => {
   }
 });
 
+const accountReportColumns = [
+  'id', 'code', 'name', 'doorno', 'street', 'area', 'city', 'state',
+  'gstin', 'phone', 'cell', 'mailid', 'active', 'showin'
+];
+const accountReportColumnPattern = `(?:${accountReportColumns.join('|')})`;
+const accountReportLiteralPattern = `(?:'(?:''|[^'\\\\])*'|-?\\d+(?:\\.\\d+)?|TRUE|FALSE|NULL)`;
+const accountReportConditionPattern = `(?:${accountReportColumnPattern}\\s+IS\\s+(?:NOT\\s+)?NULL|${accountReportColumnPattern}\\s+(?:=|<>|!=|<=|>=|<|>|ILIKE|LIKE)\\s+${accountReportLiteralPattern}|${accountReportColumnPattern}\\s+IN\\s*\\(${accountReportLiteralPattern}(?:\\s*,\\s*${accountReportLiteralPattern})*\\))`;
+const accountReportWherePattern = `${accountReportConditionPattern}(?:\\s+(?:AND|OR)\\s+${accountReportConditionPattern})*`;
+const accountReportFieldPattern = `${accountReportColumnPattern}(?:\\s+AS\\s+[a-z_][a-z0-9_]*)?`;
+const accountReportSelectPattern = `(?:\\*|${accountReportFieldPattern}(?:\\s*,\\s*${accountReportFieldPattern})*)`;
+const accountReportOrderPattern = `${accountReportColumnPattern}(?:\\s+(?:ASC|DESC))?(?:\\s*,\\s*${accountReportColumnPattern}(?:\\s+(?:ASC|DESC))?)*`;
+const accountReportQueryPattern = new RegExp(
+  `^SELECT\\s+(${accountReportSelectPattern})\\s+FROM\\s+accounts(?:\\s+WHERE\\s+(${accountReportWherePattern}))?(?:\\s+ORDER\\s+BY\\s+(${accountReportOrderPattern}))?(?:\\s+LIMIT\\s+([1-9]\\d{0,3}))?$`,
+  'i'
+);
+
+function getValidatedAccountReportQuery(query) {
+  if (typeof query !== 'string' || query.length > 5000) return null;
+  const normalizedQuery = query.trim().replace(/\s+/g, ' ');
+  return accountReportQueryPattern.test(normalizedQuery) ? normalizedQuery : null;
+}
+
+app.post('/api/accounts/report', async (req, res) => {
+  const type = String(req.query.type || '');
+  if (!['customer', 'supplier'].includes(type)) {
+    return res.status(400).json({ message: 'A valid account report type is required.' });
+  }
+  const query = getValidatedAccountReportQuery(req.body?.query);
+  if (!query) {
+    return res.status(400).json({
+      message: 'Use a single SELECT query on accounts with the available account columns.'
+    });
+  }
+
+  const showinValues = type === 'customer' ? [1, 3] : [2, 3];
+  const scopedQuery = query.replace(
+    /\bFROM\s+accounts\b/i,
+    'FROM (SELECT * FROM accounts WHERE showin = ANY($1::INTEGER[])) AS accounts'
+  );
+  try {
+    const result = await pool.query(scopedQuery, [showinValues]);
+    res.json({
+      accounts: result.rows.map(row => ({
+        ...row,
+        ...(row.showin === undefined ? {} : { showin: showinFromInt(row.showin) })
+      }))
+    });
+  } catch (err) {
+    console.error('Unable to run the customized customer/supplier report:', err);
+    res.status(500).json({ message: 'Unable to run the customized account report.' });
+  }
+});
+
 app.post('/api/accounts', async (req, res) => {
   const parsed = getAccountValues(req.body);
   if (parsed.error) return res.status(400).json({ message: parsed.error });
@@ -857,7 +910,7 @@ app.get('/api/transactions/accounts', async (req, res) => {
   try {
     const search = String(req.query.search || '').trim();
     const result = await pool.query(`
-      SELECT code, name, doorno, street, area, city, phone, cell, mailid
+      SELECT code, name, doorno, street, area, city, state, phone, cell, mailid
       FROM accounts
       WHERE active = TRUE AND showin = ANY($2::integer[])
         AND (code ILIKE $1 OR name ILIKE $1)

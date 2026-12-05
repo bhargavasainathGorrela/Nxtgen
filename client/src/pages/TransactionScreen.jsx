@@ -15,7 +15,8 @@ const input = "h-9 w-full min-w-0 rounded-md border border-[#dfe7e2] bg-white px
 const fieldLabel = "text-xs font-semibold text-[#536159] dark:text-[#b2c0b7]";
 const tableHeader = "border-b border-[#edf1ef] bg-[#f7f9f8] px-[7px] py-[7px] text-left text-[10px] font-semibold uppercase tracking-[0.35px] text-[#728078] dark:border-[#2a3931] dark:bg-[#222f28] dark:text-[#9eada4]";
 const tableCell = "min-w-[78px] whitespace-nowrap border-b border-[#edf1ef] p-[7px] dark:border-[#2a3931]";
-const itemPageSize = 5;
+const defaultItemPageSize = 5;
+const purchaseItemPageSize = 8;
 const recordPageSize = 2;
 
 function emptyLine() {
@@ -164,12 +165,19 @@ export default function TransactionScreen({
   onResize,
 }) {
   const config = TRANSACTION_TYPES[type];
+  const isPurchaseScreen = type === "purchase";
+  const itemPageSize = isPurchaseScreen ? purchaseItemPageSize : defaultItemPageSize;
   const isSaleScreen = type === "sale" || type === "saleReturn" || type === "purchase";
   const screenKey = `${type}-${windowId}`;
   const [accounts, setAccounts] = useState([]);
   const [items, setItems] = useState([]);
   const [transaction, setTransaction] = useState(() => emptyTransaction());
   const [transactions, setTransactions] = useState([]);
+  const [isAccountPickerOpen, setIsAccountPickerOpen] = useState(false);
+  const [accountSearch, setAccountSearch] = useState("");
+  const [accountPickerAccounts, setAccountPickerAccounts] = useState([]);
+  const [accountPickerLoading, setAccountPickerLoading] = useState(false);
+  const [accountPickerError, setAccountPickerError] = useState("");
   const [itemColumnWidths, setItemColumnWidths] = useState([130, 220, 90, 75, 75, 85, 95, 100, 56]);
   const [itemPage, setItemPage] = useState(0);
   const [recordPage, setRecordPage] = useState(0);
@@ -179,6 +187,7 @@ export default function TransactionScreen({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const isSupplierScreen = config.accountType === "supplier";
   const fileInputRef = useRef(null);
   const pointerAction = useRef(null);
   const itemColumnResize = useRef(null);
@@ -295,6 +304,41 @@ export default function TransactionScreen({
   }, [recordPageCount]);
 
   useEffect(() => {
+    if (!isAccountPickerOpen) return undefined;
+
+    let active = true;
+    const timeoutId = window.setTimeout(async () => {
+      setAccountPickerLoading(true);
+      setAccountPickerError("");
+      try {
+        const response = await fetch(
+          `${API_URL}/accounts?type=${type}&search=${encodeURIComponent(accountSearch)}`,
+        );
+        const data = await readApiResponse(response);
+        if (active) setAccountPickerAccounts(data.accounts);
+      } catch (requestError) {
+        if (active) setAccountPickerError(requestError.message || "Unable to search suppliers.");
+      } finally {
+        if (active) setAccountPickerLoading(false);
+      }
+    }, accountSearch ? 200 : 0);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [isAccountPickerOpen, accountSearch, type]);
+
+  useEffect(() => {
+    if (!isAccountPickerOpen) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setIsAccountPickerOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [isAccountPickerOpen]);
+
+  useEffect(() => {
     let active = true;
     const loadScreen = async () => {
       setLoading(true);
@@ -343,9 +387,33 @@ export default function TransactionScreen({
     }));
   };
 
-  const resolveAccount = async () => {
-    const accountCode = transaction.accountCode.trim();
-    if (!accountCode || accounts.some((account) => account.code === accountCode)) return;
+  const openAccountPicker = (initialSearch = "") => {
+    setAccountSearch(initialSearch);
+    setAccountPickerAccounts(accounts);
+    setAccountPickerError("");
+    setIsAccountPickerOpen(true);
+  };
+
+  const chooseAccount = (account) => {
+    setAccounts((current) => [
+      ...current.filter((currentAccount) => currentAccount.code !== account.code),
+      account,
+    ]);
+    selectAccount(account.code, account);
+    setIsAccountPickerOpen(false);
+    setError("");
+    setNotice("");
+  };
+
+  const resolveAccount = async (accountCodeValue = transaction.accountCode) => {
+    const accountCode = accountCodeValue.trim();
+    if (!accountCode) return;
+    const existingAccount = accounts.find((account) => account.code === accountCode);
+    if (existingAccount) {
+      selectAccount(accountCode, existingAccount);
+      setError("");
+      return;
+    }
     try {
       const response = await fetch(
         `${API_URL}/accounts?type=${type}&search=${encodeURIComponent(accountCode)}`,
@@ -416,6 +484,14 @@ export default function TransactionScreen({
         nextLine.amount = lineAmount(nextLine);
         return nextLine;
       });
+      if (
+        isPurchaseScreen
+        && index === current.lines.length - 1
+        && ["itemCode", "itemName"].includes(field)
+        && String(value).trim()
+      ) {
+        lines.push(emptyLine());
+      }
       const gross = lines.reduce((sum, line) => sum + lineAmount(line), 0);
       const discountAmount = numericValue(current.discountPercent) > 0
         ? gross * numericValue(current.discountPercent) / 100
@@ -640,15 +716,17 @@ export default function TransactionScreen({
           <p className="mt-2 text-sm text-[#78857f] dark:text-[#b2c0b7]">Enter and manage {config.title.toLowerCase()} invoices.</p>
         </div>
         <div className="flex gap-[7px] print:hidden">
-          <button
-            type="button"
-            className={button}
-            aria-expanded={isSearchOpen}
-            aria-controls={`transaction-search-form-${screenKey}`}
-            onClick={() => setIsSearchOpen((open) => !open)}
-          >
-            Find
-          </button>
+          {!isPurchaseScreen && (
+            <button
+              type="button"
+              className={button}
+              aria-expanded={isSearchOpen}
+              aria-controls={`transaction-search-form-${screenKey}`}
+              onClick={() => setIsSearchOpen((open) => !open)}
+            >
+              Find
+            </button>
+          )}
           {(type === "sale" || type === "purchase") && (
             <button type="button" className={`${button} ${primaryButton}`} onClick={() => onNewWindow(type)}>+ New {config.title}</button>
           )}
@@ -658,7 +736,7 @@ export default function TransactionScreen({
         </div>
       </div>
 
-      <div className={`${card} transaction-card`}>
+      <div className={`${card} transaction-card${isPurchaseScreen ? " transaction-purchase-card" : ""}`}>
         {isSearchOpen && (
           <form
             id={`transaction-search-form-${screenKey}`}
@@ -680,27 +758,55 @@ export default function TransactionScreen({
           </form>
         )}
 
-        <form className="transaction-entry-form" onSubmit={saveTransaction}>
+        <form
+          id={`transaction-entry-form-${screenKey}`}
+          className="transaction-entry-form"
+          onSubmit={saveTransaction}
+        >
           <div className={`transaction-account-grid grid grid-cols-2 gap-3 py-[17px] pb-5 max-[520px]:grid-cols-1${isSaleScreen ? " transaction-sale-account-grid" : ""}`}>
             <div className="transaction-account-left grid min-w-0 gap-1.5">
               <label className="transaction-inline-field grid min-w-0 gap-1.5">
                 <span className={fieldLabel}>Code <b className="text-[#ba4b41]">*</b></span>
-                <input
-                  className={input}
-                  list={`transaction-accounts-${screenKey}`}
-                  value={transaction.accountCode}
-                  required
-                  readOnly={isReadOnly}
-                  maxLength={50}
-                  onChange={(event) => selectAccount(event.target.value)}
-                  onBlur={resolveAccount}
-                  placeholder="Select account code"
-                />
-                <datalist id={`transaction-accounts-${screenKey}`}>
-                  {accounts.map((account) => (
-                    <option key={account.code} value={account.code}>{account.name}</option>
-                  ))}
-                </datalist>
+                <div className="flex min-w-0 items-center gap-1">
+                  <input
+                    className={`${input} min-w-0 flex-1`}
+                    list={isSupplierScreen ? undefined : `transaction-accounts-${screenKey}`}
+                    value={transaction.accountCode}
+                    required
+                    readOnly={isReadOnly}
+                    maxLength={50}
+                    onChange={(event) => selectAccount(event.target.value)}
+                    onBlur={isSupplierScreen ? undefined : resolveAccount}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter") return;
+                      event.preventDefault();
+                      if (isSupplierScreen && !isReadOnly) {
+                        openAccountPicker(event.currentTarget.value.trim());
+                      } else if (!isReadOnly) {
+                        resolveAccount(event.currentTarget.value);
+                      }
+                    }}
+                    placeholder="Select account code"
+                  />
+                  {isSupplierScreen && !isReadOnly && (
+                    <button
+                      type="button"
+                      className={`${button} !h-9 !min-h-9 shrink-0 !px-2`}
+                      aria-label="Enter to choose supplier"
+                      title="Enter to choose supplier"
+                      onClick={() => openAccountPicker(transaction.accountCode.trim())}
+                    >
+                      Enter
+                    </button>
+                  )}
+                </div>
+                {!isSupplierScreen && (
+                  <datalist id={`transaction-accounts-${screenKey}`}>
+                    {accounts.map((account) => (
+                      <option key={account.code} value={account.code}>{account.name}</option>
+                    ))}
+                  </datalist>
+                )}
               </label>
               <label className={`transaction-inline-field grid min-w-0 gap-1.5${isSaleScreen ? " transaction-sale-compact-name" : ""}`}>
                 <span className={fieldLabel}>Name</span>
@@ -756,7 +862,7 @@ export default function TransactionScreen({
                 />
               </label>
               {isSaleScreen && (
-                <div className="transaction-account-totals grid min-w-0 grid-cols-2 gap-1.5">
+                <div className={`transaction-account-totals grid min-w-0 grid-cols-2 gap-1.5${isPurchaseScreen ? " transaction-purchase-compact-totals" : ""}`}>
                   <label className="transaction-inline-field grid min-w-0 gap-1.5">
                     <span className={fieldLabel}>Dis%</span>
                     <input className={input} type="number" min="0" step="0.01" value={transaction.discountPercent} readOnly={isReadOnly} onChange={(event) => updateTotals("discountPercent", event.target.value)} />
@@ -871,7 +977,7 @@ export default function TransactionScreen({
                     <td className={`${tableCell} text-right tabular-nums`}>{lineAmount(line).toFixed(2)}</td>
                   </tr>
                 ))}
-                {!isReadOnly && (
+                {!isReadOnly && !isPurchaseScreen && (
                   <tr className="print:hidden">
                     <td className={tableCell} colSpan="8">
                       <button
@@ -945,7 +1051,7 @@ export default function TransactionScreen({
                 </div>
               </div>
             ))}
-            {!isReadOnly && (
+            {!isReadOnly && !isPurchaseScreen && (
               <button
                 type="button"
                 className="min-h-9 rounded-md border border-dashed border-[#a9cdb9] text-xs font-semibold text-[#23734f]"
@@ -1000,21 +1106,45 @@ export default function TransactionScreen({
             )}
           </div>
 
-          <div className="transaction-actions flex flex-wrap gap-[9px] border-b border-[#edf1ef] pb-[18px] dark:border-[#2a3931] print:hidden" aria-label={`${config.title} actions`}>
-            <button type="button" className={button} onClick={() => startNew()} disabled={loading}>Cancel</button>
-            {config.hasImport && (
-              <>
-                <input ref={fileInputRef} className="hidden" type="file" accept=".csv,text/csv" onChange={importCsv} />
-                <button type="button" className={button} onClick={() => fileInputRef.current?.click()} disabled={loading}>Import</button>
-                <span className="self-center text-[11px] text-[#78857f] dark:text-[#b2c0b7]">CSV columns: itemCode, itemName, price, qty, free, expYear, expMonth, amount</span>
-              </>
-            )}
-            <button type="button" className={button} onClick={() => setMode("edit")} disabled={!transaction.id || mode !== "view" || loading}>Edit</button>
-            <button type="button" className={button} onClick={() => window.print()} disabled={loading}>Print</button>
-            <button type="submit" className={`${button} ${primaryButton}`} disabled={mode === "view" || loading}>{loading ? "Saving..." : "Save"}</button>
-            <button type="button" className={`${button} ml-auto text-[#a8403a] max-[520px]:ml-0`} onClick={removeTransaction} disabled={!transaction.id || mode !== "view" || loading}>Remove</button>
-          </div>
+          {!isPurchaseScreen && (
+            <div className="transaction-actions flex flex-wrap gap-[9px] border-b border-[#edf1ef] pb-[18px] dark:border-[#2a3931] print:hidden" aria-label={`${config.title} actions`}>
+              <button type="button" className={button} onClick={() => startNew()} disabled={loading}>Cancel</button>
+              {config.hasImport && (
+                <>
+                  <input ref={fileInputRef} className="hidden" type="file" accept=".csv,text/csv" onChange={importCsv} />
+                  <button type="button" className={button} onClick={() => fileInputRef.current?.click()} disabled={loading}>Import</button>
+                  <span className="self-center text-[11px] text-[#78857f] dark:text-[#b2c0b7]">CSV columns: itemCode, itemName, price, qty, free, expYear, expMonth, amount</span>
+                </>
+              )}
+              <button type="button" className={button} onClick={() => setMode("edit")} disabled={!transaction.id || mode !== "view" || loading}>Edit</button>
+              <button type="button" className={button} onClick={() => window.print()} disabled={loading}>Print</button>
+              <button type="submit" className={`${button} ${primaryButton}`} disabled={mode === "view" || loading}>{loading ? "Saving..." : "Save"}</button>
+              <button type="button" className={`${button} ml-auto max-[520px]:ml-0 text-[#a8403a]`} onClick={removeTransaction} disabled={!transaction.id || mode !== "view" || loading}>Remove</button>
+            </div>
+          )}
         </form>
+
+        {isPurchaseScreen && (
+          <aside className="transaction-purchase-toolbar print:hidden" aria-label="Purchase actions">
+            <input ref={fileInputRef} className="hidden" type="file" accept=".csv,text/csv" onChange={importCsv} />
+            <button
+              type="button"
+              className={button}
+              aria-expanded={isSearchOpen}
+              aria-controls={`transaction-search-form-${screenKey}`}
+              onClick={() => setIsSearchOpen((open) => !open)}
+            >
+              Find
+            </button>
+            <button type="button" className={`${button} text-[#a8403a]`} onClick={removeTransaction} disabled={!transaction.id || mode !== "view" || loading}>Remove</button>
+            <button type="button" className={button} onClick={() => fileInputRef.current?.click()} disabled={loading}>Import</button>
+            <button type="button" className={button} onClick={() => setMode("edit")} disabled={!transaction.id || mode !== "view" || loading}>Edit</button>
+            <button type="button" className={button} onClick={() => startNew()} disabled={loading}>Cancel</button>
+            <button type="button" className={button} onClick={() => window.print()} disabled={loading}>Print</button>
+            <button type="submit" form={`transaction-entry-form-${screenKey}`} className={`${button} ${primaryButton}`} disabled={mode === "view" || loading}>{loading ? "Saving..." : "Save"}</button>
+            <p className="transaction-purchase-import-help">CSV columns: itemCode, itemName, price, qty, free, expYear, expMonth, amount</p>
+          </aside>
+        )}
 
         {error && <p className="mt-[14px] text-[13px] text-[#b13d36] print:hidden" role="alert">{error}</p>}
         {notice && <p className="mt-[14px] text-[13px] text-[#23734f] print:hidden" role="status">{notice}</p>}
@@ -1092,6 +1222,109 @@ export default function TransactionScreen({
           aria-label={`Resize ${config.title} screen`}
           title="Drag to resize"
         />
+      )}
+      {isAccountPickerOpen && isSupplierScreen && (
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/50 p-4 print:hidden"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setIsAccountPickerOpen(false);
+          }}
+        >
+          <section
+            className="w-full max-w-[900px] rounded-xl border border-[#e9efec] bg-white p-5 shadow-2xl dark:border-[#2a3931] dark:bg-[#1a241f] max-[520px]:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`supplier-picker-title-${screenKey}`}
+          >
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <h2
+                  id={`supplier-picker-title-${screenKey}`}
+                  className="m-0 text-lg font-semibold text-[#293a31] dark:text-[#e3ebe6]"
+                >
+                  Select supplier
+                </h2>
+                <p className="mt-1 text-xs text-[#78857f] dark:text-[#b2c0b7]">
+                  Choose a supplier to add to this {config.title.toLowerCase()}.
+                </p>
+              </div>
+              <button
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-[#dfe7e2] bg-white text-lg text-[#536159] hover:bg-[#f3f8f5] dark:border-[#38483f] dark:bg-[#1a241f] dark:text-[#d3ded7]"
+                type="button"
+                aria-label="Close supplier search"
+                onClick={() => setIsAccountPickerOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+            <label className="mb-3 grid gap-1.5 text-xs font-semibold text-[#536159] dark:text-[#b2c0b7]">
+              Search supplier by code or name
+              <input
+                className={input}
+                autoFocus
+                type="search"
+                value={accountSearch}
+                onChange={(event) => setAccountSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.preventDefault();
+                }}
+                placeholder="Type a supplier code or name"
+              />
+            </label>
+            <div className="max-h-[60vh] overflow-auto rounded-lg border border-[#dfe7e2] dark:border-[#38483f]">
+              {accountPickerLoading ? (
+                <p className="m-0 p-6 text-center text-sm text-[#78857f] dark:text-[#b2c0b7]" role="status">
+                  Searching suppliers...
+                </p>
+              ) : accountPickerError ? (
+                <p className="m-0 p-6 text-center text-sm text-[#b13d36]" role="alert">
+                  {accountPickerError}
+                </p>
+              ) : accountPickerAccounts.length === 0 ? (
+                <p className="m-0 p-6 text-center text-sm text-[#87928c] dark:text-[#b2c0b7]">
+                  No matching suppliers found.
+                </p>
+              ) : (
+                <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr>
+                      <th className={tableHeader} scope="col">Code</th>
+                      <th className={tableHeader} scope="col">Supplier</th>
+                      <th className={tableHeader} scope="col">Location</th>
+                      <th className={tableHeader} scope="col">Phone / Cell</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {accountPickerAccounts.map((account) => (
+                      <tr
+                        key={account.code}
+                        className="cursor-pointer text-[#46564e] hover:bg-[#f0f7f3] focus:bg-[#f0f7f3] focus:outline-none dark:text-[#b2c0b7] dark:hover:bg-[#26372e] dark:focus:bg-[#26372e]"
+                        tabIndex={0}
+                        aria-label={`Select ${account.name}, code ${account.code}`}
+                        onClick={() => chooseAccount(account)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            chooseAccount(account);
+                          }
+                        }}
+                      >
+                        <td className={tableCell}>
+                          <span className="font-semibold text-[#1d704f] dark:text-[#8bd1ac]">{account.code}</span>
+                        </td>
+                        <td className={tableCell}>{account.name}</td>
+                        <td className={`${tableCell} whitespace-normal`}>
+                          {[account.doorno, account.street, account.area, account.city, account.state].filter(Boolean).join(", ") || "—"}
+                        </td>
+                        <td className={tableCell}>{[account.phone, account.cell].filter(Boolean).join(" / ") || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </section>
+        </div>
       )}
     </section>
   );
